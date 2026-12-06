@@ -65,4 +65,5 @@ class ImageEncoderTest {
         assertEquals(1, result.size)
         assertEquals(0xAA, result[0].toInt() and 0xFF)
   
-    }}
+    }
+}
