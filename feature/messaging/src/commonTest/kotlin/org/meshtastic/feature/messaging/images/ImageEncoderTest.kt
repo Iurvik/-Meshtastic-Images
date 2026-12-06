@@ -52,4 +52,17 @@ class ImageEncoderTest {
             // Expected
         }
     }
-}
+
+    @Test
+    fun alternatingPixelsProduceExpectedBits() {
+        val pixels = intArrayOf(
+            0, 255, 0, 255,
+            0, 255, 0, 255
+        )
+
+        val result = ImageEncoder.encode(pixels, 8, 1)
+
+        assertEquals(1, result.size)
+        assertEquals(0xAA, result[0].toInt() and 0xFF)
+  
+    }}
