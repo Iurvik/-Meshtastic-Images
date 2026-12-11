@@ -2,7 +2,6 @@
 package org.meshtastic.feature.messaging.images
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.eygraber.uri.toAndroidUri
 import java.io.IOException
