@@ -26,5 +26,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: List messaging Gradle tasks
+        run: ./gradlew :feature:messaging:tasks --all
+
       - name: Run image encoder tests
         run: ./gradlew :feature:messaging:jvmTest --tests "org.meshtastic.feature.messaging.images.ImageEncoderTest"
