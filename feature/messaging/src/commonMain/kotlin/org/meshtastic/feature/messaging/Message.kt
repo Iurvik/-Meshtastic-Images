@@ -19,6 +19,8 @@
 package org.meshtastic.feature.messaging
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -882,6 +884,7 @@ internal fun MessageInput(
     mentionCandidates: ImmutableMap<String, MentionCandidate>,
     modifier: Modifier = Modifier,
     maxByteSize: Int = MESSAGE_CHARACTER_LIMIT_BYTES,
+    onPickImage: () -> Unit = {},
     onSendMessage: () -> Unit,
 ) {
     val currentTextRaw = textFieldState.text.toString()
@@ -961,6 +964,24 @@ internal fun MessageInput(
             MentionSuggestions(suggestions = suggestions, onPick = ::insertMention)
         }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            IconButton(
+                onClick = onPickImage,
+                enabled = isEnabled,
+                modifier = Modifier
+                    .padding(top = SEND_BUTTON_TOP_PADDING)
+                    .size(48.dp)
+                    .background(
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        CircleShape,
+                    ),
+            ) {
+                Text(
+                    text = "+",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+
             OutlinedTextField(
                 modifier =
                 Modifier.weight(1f)
