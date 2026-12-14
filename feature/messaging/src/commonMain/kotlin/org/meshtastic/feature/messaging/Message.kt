@@ -185,11 +185,24 @@ fun MessageScreen(
         selectedImageUri = uri
     }
 
-    val showToast = rememberShowToast()
+val showToast = rememberShowToast()
+val imageDecoder = rememberImageDecoder()
 
-    LaunchedEffect(selectedImageUri) {
-        if (selectedImageUri != null) {
-            showToast("Зображення вибрано")
+LaunchedEffect(selectedImageUri) {
+    val uri = selectedImageUri ?: return@LaunchedEffect
+
+    try {
+        val grayscale = imageDecoder(uri)
+        val encoded = ImageEncoder.encode(
+            grayscale,
+            width = 96,
+            height = 64,
+        )
+        showToast("Фото оброблено: ${encoded.size} байтів")
+    } catch (exception: kotlinx.coroutines.CancellationException) {
+        throw exception
+    } catch (exception: Exception) {
+        showToast("Помилка обробки фото: ${exception.message}")
         }
     }
 
