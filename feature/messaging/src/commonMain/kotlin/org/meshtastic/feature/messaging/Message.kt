@@ -537,6 +537,7 @@ fun MessageScreen(
                         isHomoglyphEncodingEnabled = homoglyphEncodingEnabled,
                         textFieldState = messageInputState,
                         mentionCandidates = mentionCandidates,
+                        onPickImage = { openImagePicker("image/*") },
                         onSendMessage = {
                             val messageText = messageInputState.text.toString().trim { it.isWhitespace() }
                             if (messageText.isNotEmpty()) {
