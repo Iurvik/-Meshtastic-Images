@@ -176,7 +176,19 @@ fun MessageScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val clipboardManager = LocalClipboard.current
-    val focusManager = LocalFocusManager.current
+    val focusManager = LocalFocusManager.current    var selectedImageUri by remember { mutableStateOf<CommonUri?>(null) }
+
+    val openImagePicker = rememberOpenFileLauncher { uri ->
+        selectedImageUri = uri
+    }
+
+    val showToast = rememberShowToast()
+
+    LaunchedEffect(selectedImageUri) {
+        if (selectedImageUri != null) {
+            showToast("Зображення вибрано")
+        }
+    }
 
     val nodes by viewModel.nodeList.collectAsStateWithLifecycle()
     val mentionCandidates by remember {
