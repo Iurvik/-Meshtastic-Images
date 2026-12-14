@@ -176,7 +176,8 @@ fun MessageScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val clipboardManager = LocalClipboard.current
-    val focusManager = LocalFocusManager.current    var selectedImageUri by remember { mutableStateOf<CommonUri?>(null) }
+    val focusManager = LocalFocusManager.current
+    var selectedImageUri by remember { mutableStateOf<CommonUri?>(null) }
 
     val openImagePicker = rememberOpenFileLauncher { uri ->
         selectedImageUri = uri
