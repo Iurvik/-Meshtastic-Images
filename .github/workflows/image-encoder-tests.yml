@@ -1,5 +1,5 @@
 
-name: Image Encoder Tests
+name: Image Encoder Tests and APK Build
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  test-and-build:
     runs-on: ubuntu-latest
 
     steps:
@@ -33,3 +33,14 @@ jobs:
 
       - name: Run image encoder tests
         run: ./gradlew :feature:messaging:jvmTest --tests "org.meshtastic.feature.messaging.images.ImageEncoderTest"
+
+      - name: Build Android APK
+        run: ./gradlew androidApp:assembleFdroidDebug -Pci=true -Pkotlin.daemon.useFallbackStrategy=false --parallel --configuration-cache -Dorg.gradle.isolated-projects=false
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshtastic-image-test-apk
+          path: androidApp/build/outputs/apk/fdroid/debug/*.apk
+          retention-days: 7
+          
