@@ -134,6 +134,8 @@ import org.meshtastic.feature.messaging.component.QuickChatRow
 import org.meshtastic.feature.messaging.component.ReplySnippet
 import org.meshtastic.feature.messaging.component.ScrollToBottomFab
 import org.meshtastic.feature.messaging.component.TranslationModelDownloadDialog
+import org.meshtastic.feature.messaging.images.ImageEncoder
+import org.meshtastic.feature.messaging.images.rememberImageDecoder
 import org.meshtastic.sdk.ConnectionState
 
 internal const val RETIRED_CHANNEL_NOTICE_TAG = "retired_channel_notice"
