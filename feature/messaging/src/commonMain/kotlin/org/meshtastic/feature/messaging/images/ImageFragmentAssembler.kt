@@ -7,6 +7,19 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
+ * Progress information for an image being received.
+ */
+data class ImageFragmentProgress(
+    val imageId: Int,
+    val receivedFragments: Int,
+    val totalFragments: Int,
+    val missingFragmentIndices: List<Int>,
+) {
+    val progressPercent: Int
+        get() = receivedFragments * 100 / totalFragments
+}
+
+/**
  * Collects image fragments and reconstructs the original image.
  */
 class ImageFragmentAssembler(
@@ -75,6 +88,24 @@ class ImageFragmentAssembler(
     }
 
     /**
+     * Returns progress for an incomplete image.
+     */
+    fun getProgress(imageId: Int): ImageFragmentProgress? {
+        cleanupExpired()
+
+        val assembly = assemblies[imageId] ?: return null
+        val missingIndices = (0 until assembly.totalFragments)
+            .filter { it !in assembly.fragments }
+
+        return ImageFragmentProgress(
+            imageId = imageId,
+            receivedFragments = assembly.fragments.size,
+            totalFragments = assembly.totalFragments,
+            missingFragmentIndices = missingIndices,
+        )
+    }
+
+    /**
      * Removes incomplete images that have been inactive for too long.
      *
      * @return Number of removed image assemblies.
@@ -91,6 +122,6 @@ class ImageFragmentAssembler(
     }
 
     companion object {
-    private const val MAX_FRAGMENTS = 64
+        private const val MAX_FRAGMENTS = 64
     }
 }
