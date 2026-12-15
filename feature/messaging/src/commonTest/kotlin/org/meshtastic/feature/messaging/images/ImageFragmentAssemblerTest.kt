@@ -85,4 +85,17 @@ class ImageFragmentAssemblerTest {
             assembler.add(ImageFragment(1, 2, 2, byteArrayOf(1)))
         }
     }
+    @Test
+    fun removesExpiredAssemblies() {
+        val assembler = ImageFragmentAssembler(
+            timeout = kotlin.time.Duration.ZERO,
+        )
+
+        assembler.add(
+            ImageFragment(1, 0, 2, byteArrayOf(1)),
+        )
+
+        assertEquals(1, assembler.cleanupExpired())
+        assertEquals(0, assembler.cleanupExpired())
+    }
 }
