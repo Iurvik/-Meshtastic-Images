@@ -88,8 +88,9 @@ class ImageFragmentAssembler(
             .toByteArray()
 
         if (assembly.crc32 != null) {
-            require(ImageCrc.calculate(result) == assembly.crc32) {
-                "CRC-32 checksum mismatch"
+            if (ImageCrc.calculate(result) != assembly.crc32) {
+                assemblies.remove(fragment.imageId)
+                throw IllegalArgumentException("CRC-32 checksum mismatch")
             }
         }
 
