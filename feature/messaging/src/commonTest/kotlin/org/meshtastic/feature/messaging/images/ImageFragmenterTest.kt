@@ -53,4 +53,15 @@ class ImageFragmenterTest {
    
         }
     }
+
+    @Test
+    fun assignsSameCrc32ToEveryFragment() {
+        val original = ByteArray(768) { it.toByte() }
+
+        val fragments = ImageFragmenter.split(123, original)
+        val expectedCrc = ImageCrc.calculate(original)
+
+        assertEquals(expectedCrc, fragments.first().crc32)
+        assertEquals(true, fragments.all { it.crc32 == expectedCrc })
+    }
 }
