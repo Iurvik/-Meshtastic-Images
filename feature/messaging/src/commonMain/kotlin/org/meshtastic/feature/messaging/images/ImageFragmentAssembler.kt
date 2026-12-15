@@ -1,0 +1,63 @@
+package org.meshtastic.feature.messaging.images
+
+/**
+ * Collects image fragments and reconstructs the original image.
+ */
+class ImageFragmentAssembler {
+
+    private data class ImageAssembly(
+        val totalFragments: Int,
+        val fragments: MutableMap<Int, ByteArray> = mutableMapOf(),
+    )
+
+    private val assemblies = mutableMapOf<Int, ImageAssembly>()
+
+    fun add(fragment: ImageFragment): ByteArray? {
+        require(fragment.totalFragments in 1..MAX_FRAGMENTS) {
+            "Invalid total fragments count"
+        }
+        require(fragment.index in 0 until fragment.totalFragments) {
+            "Invalid fragment index"
+        }
+        require(fragment.data.isNotEmpty()) {
+            "Fragment data must not be empty"
+        }
+        require(fragment.data.size <= ImageFragmenter.FRAGMENT_SIZE_BYTES) {
+            "Fragment data is too large"
+        }
+
+        val assembly = assemblies.getOrPut(fragment.imageId) {
+            ImageAssembly(fragment.totalFragments)
+        }
+
+        require(assembly.totalFragments == fragment.totalFragments) {
+            "Inconsistent total fragments count"
+        }
+
+        val existing = assembly.fragments[fragment.index]
+
+        if (existing != null) {
+            require(existing.contentEquals(fragment.data)) {
+                "Conflicting duplicate fragment"
+            }
+        } else {
+            assembly.fragments[fragment.index] = fragment.data.copyOf()
+        }
+
+        if (assembly.fragments.size != assembly.totalFragments) {
+            return null
+        }
+
+        val result = (0 until assembly.totalFragments)
+            .flatMap { index -> assembly.fragments.getValue(index).toList() }
+            .toByteArray()
+
+        assemblies.remove(fragment.imageId)
+
+        return result
+    }
+
+    companion object {
+        private const val MAX_FRAGMENTS = 64
+    }
+}
