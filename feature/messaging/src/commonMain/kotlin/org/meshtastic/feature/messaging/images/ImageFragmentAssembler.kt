@@ -91,7 +91,6 @@ class ImageFragmentAssembler(
     }
 
     companion object {
-        private const val MAX_FRA
-        GMENTS = 64
+    private const val MAX_FRAGMENTS = 64
     }
 }
