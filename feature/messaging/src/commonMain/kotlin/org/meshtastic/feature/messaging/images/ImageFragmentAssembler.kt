@@ -1,18 +1,30 @@
+
 package org.meshtastic.feature.messaging.images
+
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Collects image fragments and reconstructs the original image.
  */
-class ImageFragmentAssembler {
+class ImageFragmentAssembler(
+    private val timeout: Duration = 2.minutes,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
+) {
 
     private data class ImageAssembly(
         val totalFragments: Int,
+        var lastActivity: TimeMark,
         val fragments: MutableMap<Int, ByteArray> = mutableMapOf(),
     )
 
     private val assemblies = mutableMapOf<Int, ImageAssembly>()
 
     fun add(fragment: ImageFragment): ByteArray? {
+        cleanupExpired()
+
         require(fragment.totalFragments in 1..MAX_FRAGMENTS) {
             "Invalid total fragments count"
         }
@@ -27,12 +39,17 @@ class ImageFragmentAssembler {
         }
 
         val assembly = assemblies.getOrPut(fragment.imageId) {
-            ImageAssembly(fragment.totalFragments)
+            ImageAssembly(
+                totalFragments = fragment.totalFragments,
+                lastActivity = timeSource.markNow(),
+            )
         }
 
         require(assembly.totalFragments == fragment.totalFragments) {
             "Inconsistent total fragments count"
         }
+
+        assembly.lastActivity = timeSource.markNow()
 
         val existing = assembly.fragments[fragment.index]
 
@@ -57,7 +74,24 @@ class ImageFragmentAssembler {
         return result
     }
 
+    /**
+     * Removes incomplete images that have been inactive for too long.
+     *
+     * @return Number of removed image assemblies.
+     */
+    fun cleanupExpired(): Int {
+        val expiredIds = assemblies
+            .filterValues { it.lastActivity.elapsedNow() >= timeout }
+            .keys
+            .toList()
+
+        expiredIds.forEach { assemblies.remove(it) }
+
+        return expiredIds.size
+    }
+
     companion object {
-        private const val MAX_FRAGMENTS = 64
+        private const val MAX_FRA
+        GMENTS = 64
     }
 }
