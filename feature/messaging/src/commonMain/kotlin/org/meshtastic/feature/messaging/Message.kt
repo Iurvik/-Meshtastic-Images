@@ -555,6 +555,21 @@ fun MessageScreen(
                         onClearReply = { replyingToPacketId = null },
                         ourNode = ourNode,
                     )
+                    if (encodedImage != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ImagePreview(
+                                encoded = encodedImage!!,
+                                modifier = Modifier
+                                    .width(240.dp)
+                                    .aspectRatio(1.5f),
+                            )
+                        }
+                    }
                     MessageInput(
                         isEnabled = connectionState is ConnectionState.Connected,
                         isHomoglyphEncodingEnabled = homoglyphEncodingEnabled,
