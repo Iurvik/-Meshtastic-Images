@@ -98,4 +98,30 @@ class ImageFragmentAssemblerTest {
         assertEquals(1, assembler.cleanupExpired())
         assertEquals(0, assembler.cleanupExpired())
     }
+    @Test
+    fun reportsImageReceiveProgress() {
+        val assembler = ImageFragmentAssembler()
+        val fragments = ImageFragmenter.split(123, ByteArray(768))
+
+        assembler.add(fragments[0])
+        assembler.add(fragments[2])
+        assembler.add(fragments[4])
+
+        val progress = assembler.getProgress(123)
+
+        assertEquals(3, progress?.receivedFragments)
+        assertEquals(6, progress?.totalFragments)
+        assertEquals(50, progress?.progressPercent)
+        assertEquals(
+            listOf(1, 3, 5),
+            progress?.missingFragmentIndices,
+        )
+    }
+
+    @Test
+    fun returnsNullForUnknownImageProgress() {
+        val assembler = ImageFragmentAssembler()
+
+        assertEquals(null, assembler.getProgress(999))
+    }
 }
