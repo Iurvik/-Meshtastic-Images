@@ -1197,3 +1197,28 @@ fun MessageInputPreview() {
         }
     }
 }
+
+@Composable
+private fun ImagePreview(
+    encoded: ByteArray,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val pixelWidth = size.width / 96f
+        val pixelHeight = size.height / 64f
+
+        for (y in 0 until 64) {
+            for (x in 0 until 96) {
+                val byteIndex = y * 12 + x / 8
+                val bitIndex = 7 - (x % 8)
+                val isBlack = (encoded[byteIndex].toInt() and (1 shl bitIndex)) != 0
+
+                drawRect(
+                    color = if (isBlack) Color.Black else Color.White,
+                    topLeft = Offset(x * pixelWidth, y * pixelHeight),
+                    size = Size(pixelWidth, pixelHeight),
+                )
+            }
+        }
+    }
+}
