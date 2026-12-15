@@ -184,6 +184,7 @@ fun MessageScreen(
     val clipboardManager = LocalClipboard.current
     val focusManager = LocalFocusManager.current
     var selectedImageUri by remember { mutableStateOf<CommonUri?>(null) }
+    var encodedImage by remember { mutableStateOf<ByteArray?>(null) }
 
     val openImagePicker = rememberOpenFileLauncher { uri ->
         selectedImageUri = uri
@@ -202,6 +203,7 @@ fun MessageScreen(
                 width = 96,
                 height = 64,
             )
+            encodedImage = encoded
             showToast("Фото оброблено: ${encoded.size} байтів")
         } catch (exception: kotlinx.coroutines.CancellationException) {
             throw exception
