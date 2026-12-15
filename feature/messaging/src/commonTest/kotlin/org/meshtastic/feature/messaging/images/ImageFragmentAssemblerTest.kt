@@ -124,4 +124,42 @@ class ImageFragmentAssemblerTest {
 
         assertEquals(null, assembler.getProgress(999))
     }
+
+    @Test
+    fun rejectsImageWithInvalidCrc32() {
+        val original = ByteArray(256) { it.toByte() }
+        val fragments = ImageFragmenter.split(123, original).toMutableList()
+        val assembler = ImageFragmentAssembler()
+
+        fragments[1] = fragments[1].copy(
+            data = fragments[1].data.copyOf().also {
+                it[0] = (it[0].toInt() xor 1).toByte()
+            },
+        )
+
+        assertFailsWith<IllegalArgumentException> {
+            fragments.forEach { assembler.add(it) }
+        }
+
+        assertNull(assembler.getProgress(123))
+    }
+
+    @Test
+    fun rejectsFragmentsWithInconsistentCrc32() {
+        val fragments = ImageFragmenter.split(
+            123,
+            ByteArray(256) { it.toByte() },
+        )
+        val assembler = ImageFragmentAssembler()
+
+        assembler.add(fragments[0])
+
+        assertFailsWith<IllegalArgumentException> {
+            assembler.add(
+                fragments[1].copy(
+                    crc32 = fragments[1].crc32!! xor 1L,
+                ),
+            )
+        }
+    }
 }
