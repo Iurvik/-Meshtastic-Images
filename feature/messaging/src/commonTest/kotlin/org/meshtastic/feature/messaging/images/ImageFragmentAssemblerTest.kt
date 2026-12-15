@@ -1,0 +1,88 @@
+package org.meshtastic.feature.messaging.images
+
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+
+class ImageFragmentAssemblerTest {
+
+    @Test
+    fun reconstructsImageFromFragments() {
+        val original = ByteArray(768) { it.toByte() }
+        val fragments = ImageFragmenter.split(123, original)
+        val assembler = ImageFragmentAssembler()
+
+        var result: ByteArray? = null
+
+        fragments.forEach {
+            result = assembler.add(it)
+        }
+
+        assertContentEquals(original, result)
+    }
+
+    @Test
+    fun handlesOutOfOrderFragments() {
+        val original = ByteArray(768) { it.toByte() }
+        val fragments = ImageFragmenter.split(123, original)
+        val assembler = ImageFragmentAssembler()
+
+        var result: ByteArray? = null
+
+        fragments.reversed().forEach {
+            result = assembler.add(it)
+        }
+
+        assertContentEquals(original, result)
+    }
+
+    @Test
+    fun ignoresDuplicateFragments() {
+        val fragments = ImageFragmenter.split(123, ByteArray(256) { it.toByte() })
+        val assembler = ImageFragmentAssembler()
+
+        assertNull(assembler.add(fragments[0]))
+        assertNull(assembler.add(fragments[0]))
+
+        val result = assembler.add(fragments[1])
+
+        assertContentEquals(
+            ByteArray(256) { it.toByte() },
+            result,
+        )
+    }
+
+    @Test
+    fun rejectsConflictingDuplicateFragments() {
+        val assembler = ImageFragmentAssembler()
+        val fragment = ImageFragment(1, 0, 2, byteArrayOf(1, 2))
+
+        assembler.add(fragment)
+
+        assertFailsWith<IllegalArgumentException> {
+            assembler.add(fragment.copy(data = byteArrayOf(3, 4)))
+        }
+    }
+
+    @Test
+    fun rejectsInconsistentFragmentCount() {
+        val assembler = ImageFragmentAssembler()
+
+        assembler.add(ImageFragment(1, 0, 2, byteArrayOf(1)))
+
+        assertFailsWith<IllegalArgumentException> {
+            assembler.add(ImageFragment(1, 1, 3, byteArrayOf(2)))
+        }
+    }
+
+    @Test
+    fun rejectsInvalidFragmentIndex() {
+        val assembler = ImageFragmentAssembler()
+
+        assertFailsWith<IllegalArgumentException> {
+            assembler.add(ImageFragment(1, 2, 2, byteArrayOf(1)))
+        }
+    }
+}
