@@ -1,4 +1,3 @@
-
 package org.meshtastic.feature.messaging.images
 
 import kotlin.time.Duration
@@ -29,6 +28,7 @@ class ImageFragmentAssembler(
 
     private data class ImageAssembly(
         val totalFragments: Int,
+        val crc32: Long?,
         var lastActivity: TimeMark,
         val fragments: MutableMap<Int, ByteArray> = mutableMapOf(),
     )
@@ -54,12 +54,17 @@ class ImageFragmentAssembler(
         val assembly = assemblies.getOrPut(fragment.imageId) {
             ImageAssembly(
                 totalFragments = fragment.totalFragments,
+                crc32 = fragment.crc32,
                 lastActivity = timeSource.markNow(),
             )
         }
 
         require(assembly.totalFragments == fragment.totalFragments) {
             "Inconsistent total fragments count"
+        }
+
+        require(assembly.crc32 == fragment.crc32) {
+            "Inconsistent CRC-32 checksum"
         }
 
         assembly.lastActivity = timeSource.markNow()
@@ -81,6 +86,12 @@ class ImageFragmentAssembler(
         val result = (0 until assembly.totalFragments)
             .flatMap { index -> assembly.fragments.getValue(index).toList() }
             .toByteArray()
+
+        if (assembly.crc32 != null) {
+            require(ImageCrc.calculate(result) == assembly.crc32) {
+                "CRC-32 checksum mismatch"
+            }
+        }
 
         assemblies.remove(fragment.imageId)
 
