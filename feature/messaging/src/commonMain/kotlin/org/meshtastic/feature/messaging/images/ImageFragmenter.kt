@@ -1,4 +1,3 @@
-
 package org.meshtastic.feature.messaging.images
 
 /**
@@ -8,12 +7,14 @@ package org.meshtastic.feature.messaging.images
  * @param index Zero-based fragment index.
  * @param totalFragments Total number of fragments.
  * @param data Fragment payload.
+ * @param crc32 CRC-32 checksum of the complete image.
  */
 data class ImageFragment(
     val imageId: Int,
     val index: Int,
     val totalFragments: Int,
     val data: ByteArray,
+    val crc32: Long? = null,
 )
 
 /**
@@ -34,6 +35,8 @@ object ImageFragmenter {
         val totalFragments =
             (imageData.size + FRAGMENT_SIZE_BYTES - 1) / FRAGMENT_SIZE_BYTES
 
+        val crc32 = ImageCrc.calculate(imageData)
+
         return List(totalFragments) { index ->
             val start = index * FRAGMENT_SIZE_BYTES
             val end = minOf(start + FRAGMENT_SIZE_BYTES, imageData.size)
@@ -43,8 +46,8 @@ object ImageFragmenter {
                 index = index,
                 totalFragments = totalFragments,
                 data = imageData.copyOfRange(start, end),
+                crc32 = crc32,
             )
         }
-
     }
 }
