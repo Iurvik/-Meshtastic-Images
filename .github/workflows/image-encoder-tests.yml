@@ -1,4 +1,3 @@
-
 name: Image Encoder Tests and APK Build
 
 on:
@@ -43,4 +42,11 @@ jobs:
           name: meshtastic-image-test-apk
           path: androidApp/build/outputs/apk/fdroid/debug/*.apk
           retention-days: 7
-          
+
+      - name: Upload Room schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshtastic-room-schema
+          path: core/database/schemas/org.meshtastic.core.database.MeshtasticDatabase/71.json
+          if-no-files-found: warn
+          retention-days: 7
