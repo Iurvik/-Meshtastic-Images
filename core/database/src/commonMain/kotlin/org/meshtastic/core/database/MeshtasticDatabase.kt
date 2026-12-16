@@ -34,6 +34,7 @@ import org.meshtastic.core.database.dao.DeviceLinkDao
 import org.meshtastic.core.database.dao.DiscoveryDao
 import org.meshtastic.core.database.dao.EventFirmwareEditionDao
 import org.meshtastic.core.database.dao.FirmwareReleaseDao
+import org.meshtastic.core.database.dao.ImageMessageDao
 import org.meshtastic.core.database.dao.MaintenanceUf2Dao
 import org.meshtastic.core.database.dao.MergeMarkerDao
 import org.meshtastic.core.database.dao.MeshLogDao
@@ -53,6 +54,7 @@ import org.meshtastic.core.database.entity.DiscoveryPresetResultEntity
 import org.meshtastic.core.database.entity.DiscoverySessionEntity
 import org.meshtastic.core.database.entity.EventFirmwareEditionEntity
 import org.meshtastic.core.database.entity.FirmwareReleaseEntity
+import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.MaintenanceUf2CacheEntity
 import org.meshtastic.core.database.entity.MergeMarkerEntity
 import org.meshtastic.core.database.entity.MeshLog
@@ -95,6 +97,7 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         MqttRootsCacheEntity::class,
         SignalSurveySessionEntity::class,
         SignalSampleEntity::class,
+        ImageMessageEntity::class,
     ],
     autoMigrations =
     [
@@ -165,8 +168,9 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         // 67 -> 68 is the manual MIGRATION_67_68 (log indexes added in place), applied via configureCommon().
         AutoMigration(from = 68, to = 69),
         AutoMigration(from = 69, to = 70, spec = AutoMigration69to70::class),
+        AutoMigration(from = 70, to = 71),
     ],
-    version = 70,
+    version = 71,
     exportSchema = true,
 )
 @androidx.room3.ConstructedBy(MeshtasticDatabaseConstructor::class)
@@ -205,6 +209,8 @@ abstract class MeshtasticDatabase : RoomDatabase() {
     abstract fun mqttRootsDao(): MqttRootsDao
 
     abstract fun signalSampleDao(): SignalSampleDao
+
+    abstract fun imageMessageDao(): ImageMessageDao
 
     companion object {
         /**
