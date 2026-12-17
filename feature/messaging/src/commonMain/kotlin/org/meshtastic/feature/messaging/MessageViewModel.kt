@@ -51,6 +51,7 @@ import kotlinx.coroutines.withContext
 import org.meshtastic.core.common.util.currentLocaleCode
 import org.meshtastic.core.common.util.ioDispatcher
 import org.meshtastic.core.model.ContactSettings
+import org.meshtastic.core.model.ImageMessage
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
@@ -59,6 +60,7 @@ import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.CustomEmojiPrefs
 import org.meshtastic.core.repository.FilterPrefs
 import org.meshtastic.core.repository.HomoglyphPrefs
+import org.meshtastic.core.repository.ImageRepository
 import org.meshtastic.core.repository.MeshNotificationManager
 import org.meshtastic.core.repository.MessagingController
 import org.meshtastic.core.repository.NodeRepository
@@ -113,6 +115,7 @@ class MessageViewModel(
     connectionStateProvider: ConnectionStateProvider,
     private val messagingController: MessagingController,
     private val packetRepository: PacketRepository,
+    private val imageRepository: ImageRepository,
     private val uiPrefs: UiPrefs,
     private val customEmojiPrefs: CustomEmojiPrefs,
     homoglyphEncodingPrefs: HomoglyphPrefs,
@@ -392,6 +395,9 @@ class MessageViewModel(
         }
         return packetRepository.getMessagesFrom(contactKey, limit = limit, getNode = ::getNode)
     }
+
+    fun getImagesFlow(contactKey: String): Flow<List<ImageMessage>> =
+        imageRepository.observeImages(contactKey)
 
     fun toggleShowQuickChat() {
         uiPrefs.toggleShowQuickChat()
