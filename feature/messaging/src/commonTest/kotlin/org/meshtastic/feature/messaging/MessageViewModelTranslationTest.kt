@@ -41,6 +41,7 @@ import org.meshtastic.core.repository.ActiveConversationTracker
 import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.CustomEmojiPrefs
 import org.meshtastic.core.repository.HomoglyphPrefs
+import org.meshtastic.core.repository.ImageRepository
 import org.meshtastic.core.repository.MeshNotificationManager
 import org.meshtastic.core.repository.MessagingController
 import org.meshtastic.core.repository.NodeManager
@@ -126,6 +127,7 @@ class MessageViewModelTranslationTest {
     private val radioConfigRepository: RadioConfigRepository = mock(MockMode.autofill)
     private val quickChatActionRepository: QuickChatActionRepository = mock(MockMode.autofill)
     private val packetRepository: PacketRepository = mock(MockMode.autofill)
+    private val imageRepository: ImageRepository = mock(MockMode.autofill)
     private val connectionStateProvider: ConnectionStateProvider = mock(MockMode.autofill)
     private val messagingController: MessagingController = mock(MockMode.autofill)
     private val sendMessageUseCase: SendMessageUseCase = mock(MockMode.autofill)
@@ -192,6 +194,7 @@ class MessageViewModelTranslationTest {
                 connectionStateProvider = connectionStateProvider,
                 messagingController = messagingController,
                 packetRepository = packetRepository,
+                imageRepository = imageRepository,
                 sendMessageUseCase = sendMessageUseCase,
                 customEmojiPrefs = customEmojiPrefs,
                 homoglyphEncodingPrefs = homoglyphPrefs,
