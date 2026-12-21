@@ -53,6 +53,7 @@ import org.meshtastic.core.repository.DataPair
 import org.meshtastic.core.repository.DiscoveryPacketCollectorRegistry
 import org.meshtastic.core.repository.MeshBeaconRepository
 import org.meshtastic.core.repository.MeshDataHandler
+import org.meshtastic.core.repository.ImageTransferPacketHandler
 import org.meshtastic.core.repository.MeshNotificationManager
 import org.meshtastic.core.repository.MessageAnnouncement
 import org.meshtastic.core.repository.MessageFilter
@@ -116,6 +117,7 @@ class MeshDataHandlerImpl(
     private val geofenceMonitor: GeofenceMonitor,
     private val meshBeaconRepository: MeshBeaconRepository,
     private val radioInterfaceService: RadioInterfaceService,
+    private val imageTransferPacketHandler: ImageTransferPacketHandler,
     private val activeConversationTracker: ActiveConversationTracker,
     private val scope: ServiceScope,
 ) : MeshDataHandler {
@@ -135,7 +137,8 @@ class MeshDataHandlerImpl(
         analytics.track("num_data_receive", DataPair("num_data_receive", 1))
 
         // Forward to discovery scan collector if active
-        collectorRegistry.collector?.let { collector ->
+        // PRIVATE_APP carries app-specific binary protocols; never expose it to discovery collectors.
+        if (packet.decoded?.portnum != PortNum.PRIVATE_APP) collectorRegistry.collector?.let { collector ->
             if (collector.isActive) {
                 radioInterfaceService.launchSessionWork(scope, session) {
                     collector.onPacketReceived(packet, dataPacket)
@@ -204,9 +207,14 @@ class MeshDataHandlerImpl(
                 neighborInfoHandler.handleNeighborInfo(packet)
             }
 
+            PortNum.PRIVATE_APP -> {
+                radioInterfaceService.launchSessionWork(scope, session) {
+                    imageTransferPacketHandler.handleReceived(packet, dataPacket.channel)
+                }
+            }
+
             PortNum.ATAK_PLUGIN,
             PortNum.ATAK_PLUGIN_V2,
-            PortNum.PRIVATE_APP,
             -> {}
 
             PortNum.RANGE_TEST_APP,
