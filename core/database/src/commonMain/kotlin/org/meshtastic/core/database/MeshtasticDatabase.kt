@@ -35,6 +35,7 @@ import org.meshtastic.core.database.dao.DiscoveryDao
 import org.meshtastic.core.database.dao.EventFirmwareEditionDao
 import org.meshtastic.core.database.dao.FirmwareReleaseDao
 import org.meshtastic.core.database.dao.ImageMessageDao
+import org.meshtastic.core.database.dao.ImageTransferDao
 import org.meshtastic.core.database.dao.MaintenanceUf2Dao
 import org.meshtastic.core.database.dao.MergeMarkerDao
 import org.meshtastic.core.database.dao.MeshLogDao
@@ -55,6 +56,8 @@ import org.meshtastic.core.database.entity.DiscoverySessionEntity
 import org.meshtastic.core.database.entity.EventFirmwareEditionEntity
 import org.meshtastic.core.database.entity.FirmwareReleaseEntity
 import org.meshtastic.core.database.entity.ImageMessageEntity
+import org.meshtastic.core.database.entity.ImageTransferEntity
+import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.database.entity.MaintenanceUf2CacheEntity
 import org.meshtastic.core.database.entity.MergeMarkerEntity
 import org.meshtastic.core.database.entity.MeshLog
@@ -98,6 +101,8 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         SignalSurveySessionEntity::class,
         SignalSampleEntity::class,
         ImageMessageEntity::class,
+        ImageTransferEntity::class,
+        ImageTransferFragmentEntity::class,
     ],
     autoMigrations =
     [
@@ -169,8 +174,9 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         AutoMigration(from = 68, to = 69),
         AutoMigration(from = 69, to = 70, spec = AutoMigration69to70::class),
         AutoMigration(from = 70, to = 71),
+        AutoMigration(from = 71, to = 72),
     ],
-    version = 71,
+    version = 72,
     exportSchema = true,
 )
 @androidx.room3.ConstructedBy(MeshtasticDatabaseConstructor::class)
@@ -211,6 +217,8 @@ abstract class MeshtasticDatabase : RoomDatabase() {
     abstract fun signalSampleDao(): SignalSampleDao
 
     abstract fun imageMessageDao(): ImageMessageDao
+
+    abstract fun imageTransferDao(): ImageTransferDao
 
     companion object {
         /**
