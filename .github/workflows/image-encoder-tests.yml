@@ -28,7 +28,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Compile Android main
-        run: ./gradlew :feature:messaging:compileAndroidMain :core:database:compileAndroidMain
+        run: ./gradlew :feature:messaging:compileAndroidMain :core:database:compileAndroidMain :core:data:compileAndroidMain
 
       - name: Run image protocol and encoder tests
         run: |
