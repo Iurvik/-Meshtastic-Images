@@ -68,6 +68,43 @@ class MeshtasticDatabaseMigrationTest {
         helper.runMigrationsAndValidate(latestSchemaVersion(), MANUAL_MIGRATIONS).close()
     }
 
+    /** 71 → 72 adds durable transfer metadata and fragments without disturbing completed image messages. */
+    @Test
+    fun imageTransferTablesAreAddedAndFragmentsCascadeWithTheirTransfer() = runTest {
+        helper.createDatabase(IMAGE_TRANSFER_FROM_VERSION).use { connection ->
+            connection.execSQL(
+                "INSERT INTO image_message (image_id, contact_key, from_num, to_num, received_time, is_outgoing, " +
+                    "width, height, image_data) VALUES (7, '0!12345678', 305419896, 4294967295, 1000, 0, 1, 1, x'01')",
+            )
+        }
+
+        helper.runMigrationsAndValidate(IMAGE_TRANSFER_TO_VERSION, emptyList()).use { connection ->
+            assertEquals(listOf("1"), queryColumn(connection, "SELECT COUNT(*) FROM image_message"))
+            assertEquals(listOf("7"), queryColumn(connection, "SELECT image_id FROM image_message"))
+
+            connection.execSQL("PRAGMA foreign_keys = ON")
+            connection.execSQL(
+                "INSERT INTO image_transfer (sender_node, image_id, fragment_count, encoded_size, image_crc32, " +
+                    "is_outgoing, contact_key, created_at, updated_at, last_fragment_at, recovery_round, " +
+                    "requested_mask, state) VALUES (305419896, 42, 2, 6, 1234, 0, '0!12345678', 1000, 1000, 1000, " +
+                    "0, 0, 'IN_PROGRESS')",
+            )
+            connection.execSQL(
+                "INSERT INTO image_transfer_fragment (sender_node, image_id, fragment_index, fragment_data, status, " +
+                    "attempt_count, updated_at) VALUES (305419896, 42, 0, x'010203', 'RECEIVED', 0, 1000)",
+            )
+            assertEquals(
+                listOf("1"),
+                queryColumn(connection, "SELECT COUNT(*) FROM image_transfer_fragment WHERE image_id = 42"),
+            )
+            connection.execSQL("DELETE FROM image_transfer WHERE sender_node = 305419896 AND image_id = 42")
+            assertEquals(
+                listOf("0"),
+                queryColumn(connection, "SELECT COUNT(*) FROM image_transfer_fragment WHERE image_id = 42"),
+            )
+        }
+    }
+
     /**
      * The 50→51 and 51→52 auto-migrations both recreate `packet` (DROP + RENAME) underneath the `packet_fts` FTS5
      * external-content table. In production (2.8.1, build 29321949) upgraders came out of that chain with the FTS
@@ -884,6 +921,8 @@ class MeshtasticDatabaseMigrationTest {
         const val SIGNAL_SAMPLE_TO_VERSION = 69
         const val MY_NODE_COLUMNS_FROM_VERSION = 69
         const val MY_NODE_COLUMNS_TO_VERSION = 70
+        const val IMAGE_TRANSFER_FROM_VERSION = 71
+        const val IMAGE_TRANSFER_TO_VERSION = 72
         const val QUERY_PLAN_DETAIL_COLUMN = 3
 
         /** Every hand-written migration, which a walk across 52→53, 63→64 or 67→68 must be given. */
