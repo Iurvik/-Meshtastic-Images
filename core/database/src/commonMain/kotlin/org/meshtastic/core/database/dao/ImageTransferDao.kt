@@ -127,7 +127,18 @@ interface ImageTransferDao {
                     existing.imageCrc32 == transfer.imageCrc32 &&
                     existing.isOutgoing == transfer.isOutgoing,
             ) { "Conflicting image transfer metadata" }
-            updateTransfer(transfer.copy(createdAt = existing.createdAt))
+            updateTransfer(
+                transfer.copy(
+                    createdAt = existing.createdAt,
+                    // A newly received fragment must not roll back independently persisted sender/recovery state.
+                    lastFragmentAt = maxOf(existing.lastFragmentAt, transfer.lastFragmentAt),
+                    lastInitialDispatchAt = existing.lastInitialDispatchAt,
+                    recoveryRound = existing.recoveryRound,
+                    requestedMask = existing.requestedMask,
+                    state = existing.state,
+                    updatedAt = maxOf(existing.updatedAt, transfer.updatedAt),
+                ),
+            )
         }
 
         val previous = getFragment(fragment.senderNode, fragment.imageId, fragment.fragmentIndex)
