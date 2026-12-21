@@ -209,7 +209,7 @@ class MeshDataHandlerImpl(
 
             PortNum.PRIVATE_APP -> {
                 radioInterfaceService.launchSessionWork(scope, session) {
-                    imageTransferPacketHandler.handleReceived(packet, dataPacket.channel)
+                    imageTransferPacketHandler.handleReceived(packet, dataPacket.contactKey(myNodeNum))
                 }
             }
 
