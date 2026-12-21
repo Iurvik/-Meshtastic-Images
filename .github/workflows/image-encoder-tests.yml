@@ -42,6 +42,12 @@ jobs:
           ./gradlew :core:database:jvmTest \
             --tests "org.meshtastic.core.database.MeshtasticDatabaseMigrationTest"
 
+      - name: Run image database merge and persistence tests
+        run: |
+          ./gradlew :core:database:jvmTest \
+            --tests "org.meshtastic.core.database.DatabaseMergerTest" \
+            --tests "org.meshtastic.core.database.dao.ImageTransferDaoTest"
+
       - name: Build Android APK
         run: ./gradlew androidApp:assembleFdroidDebug -Pci=true -Pkotlin.daemon.useFallbackStrategy=false --parallel --configuration-cache -Dorg.gradle.isolated-projects=false
 
