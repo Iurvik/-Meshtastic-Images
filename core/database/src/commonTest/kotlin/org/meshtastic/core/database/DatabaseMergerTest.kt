@@ -22,6 +22,9 @@ import org.meshtastic.core.database.entity.ContactSettings
 import org.meshtastic.core.database.entity.DiscoveredNodeEntity
 import org.meshtastic.core.database.entity.DiscoveryPresetResultEntity
 import org.meshtastic.core.database.entity.DiscoverySessionEntity
+import org.meshtastic.core.database.entity.ImageMessageEntity
+import org.meshtastic.core.database.entity.ImageTransferEntity
+import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.database.entity.MeshLog
 import org.meshtastic.core.database.entity.MetadataEntity
 import org.meshtastic.core.database.entity.MyNodeEntity
@@ -265,6 +268,177 @@ class DatabaseMergerTest {
             dest.discoveryDao().getDiscoveredNodes(presets.first().id).size,
             "node appended under rewired preset id",
         )
+    }
+
+    @Test
+    fun mergePreservesCompletedImagesAndCombinesTransferFragments() = runTest {
+        dest.imageMessageDao().insert(
+            ImageMessageEntity(
+                imageId = 7,
+                contactKey = "0!node",
+                fromNum = 10,
+                toNum = nodeNum,
+                receivedTime = 100,
+                isOutgoing = false,
+                imageData = byteArrayOf(1, 2, 3),
+            ),
+        )
+        source.imageMessageDao().insert(
+            ImageMessageEntity(
+                imageId = 7,
+                contactKey = "0!node",
+                fromNum = 10,
+                toNum = nodeNum,
+                receivedTime = 100,
+                isOutgoing = false,
+                imageData = byteArrayOf(1, 2, 3),
+            ),
+        )
+        source.imageMessageDao().insert(
+            ImageMessageEntity(
+                imageId = 8,
+                contactKey = "0!node",
+                fromNum = 11,
+                toNum = nodeNum,
+                receivedTime = 200,
+                isOutgoing = true,
+                imageData = byteArrayOf(4, 5, 6),
+            ),
+        )
+
+        dest.imageTransferDao().saveTransferWithFragment(
+            ImageTransferEntity(
+                senderNode = 10L,
+                imageId = 42L,
+                fragmentCount = 3,
+                encodedSize = 6,
+                imageCrc32 = 1234L,
+                isOutgoing = false,
+                contactKey = "0!node",
+                createdAt = 10,
+                updatedAt = 20,
+                lastFragmentAt = 20,
+                lastInitialDispatchAt = 15,
+                recoveryRound = 1,
+                requestedMask = 0b001,
+            ),
+            ImageTransferFragmentEntity(
+                senderNode = 10L,
+                imageId = 42L,
+                fragmentIndex = 0,
+                fragmentData = byteArrayOf(1, 2),
+                status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                updatedAt = 20,
+            ),
+        )
+        source.imageTransferDao().saveTransferWithFragment(
+            ImageTransferEntity(
+                senderNode = 10L,
+                imageId = 42L,
+                fragmentCount = 3,
+                encodedSize = 6,
+                imageCrc32 = 1234L,
+                isOutgoing = false,
+                contactKey = "0!node",
+                createdAt = 5,
+                updatedAt = 30,
+                lastFragmentAt = 30,
+                lastInitialDispatchAt = 25,
+                recoveryRound = 2,
+                requestedMask = 0b100,
+            ),
+            ImageTransferFragmentEntity(
+                senderNode = 10L,
+                imageId = 42L,
+                fragmentIndex = 0,
+                fragmentData = byteArrayOf(1, 2),
+                status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                updatedAt = 30,
+            ),
+        )
+        source.imageTransferDao().insertFragmentsIgnore(
+            listOf(
+                ImageTransferFragmentEntity(
+                    senderNode = 10L,
+                    imageId = 42L,
+                    fragmentIndex = 1,
+                    fragmentData = byteArrayOf(3, 4),
+                    status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                    updatedAt = 30,
+                ),
+            ),
+        )
+
+        DatabaseMerger.merge(source, dest, sourceName)
+
+        val images = dest.imageMessageDao().getAllSnapshot()
+        assertEquals(2, images.size, "duplicate completed image is not inserted twice")
+        assertTrue(images.any { it.imageId == 8 && it.imageData.contentEquals(byteArrayOf(4, 5, 6)) })
+
+        val transfer = dest.imageTransferDao().getTransfer(10L, 42L)
+        assertNotNull(transfer)
+        assertEquals(30, transfer.lastFragmentAt)
+        assertEquals(25, transfer.lastInitialDispatchAt)
+        assertEquals(2, transfer.recoveryRound)
+        assertEquals(0b100, transfer.requestedMask)
+        assertEquals(2, dest.imageTransferDao().getFragments(10L, 42L).size)
+    }
+
+    @Test
+    fun mergeMarksConflictingImageTransferWithoutReplacingFragmentBytes() = runTest {
+        dest.imageTransferDao().saveTransferWithFragment(
+            ImageTransferEntity(
+                senderNode = 20L,
+                imageId = 99L,
+                fragmentCount = 2,
+                encodedSize = 4,
+                imageCrc32 = 4321L,
+                isOutgoing = false,
+                contactKey = "0!node",
+                createdAt = 10,
+                updatedAt = 20,
+                lastFragmentAt = 20,
+            ),
+            ImageTransferFragmentEntity(
+                senderNode = 20L,
+                imageId = 99L,
+                fragmentIndex = 0,
+                fragmentData = byteArrayOf(1, 2),
+                status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                updatedAt = 20,
+            ),
+        )
+        source.imageTransferDao().saveTransferWithFragment(
+            ImageTransferEntity(
+                senderNode = 20L,
+                imageId = 99L,
+                fragmentCount = 2,
+                encodedSize = 4,
+                imageCrc32 = 4321L,
+                isOutgoing = false,
+                contactKey = "0!node",
+                createdAt = 10,
+                updatedAt = 30,
+                lastFragmentAt = 30,
+            ),
+            ImageTransferFragmentEntity(
+                senderNode = 20L,
+                imageId = 99L,
+                fragmentIndex = 0,
+                fragmentData = byteArrayOf(9, 9),
+                status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                updatedAt = 30,
+            ),
+        )
+
+        DatabaseMerger.merge(source, dest, sourceName)
+
+        val transfer = dest.imageTransferDao().getTransfer(20L, 99L)
+        assertNotNull(transfer)
+        assertEquals(ImageTransferEntity.STATE_CONFLICT, transfer.state)
+        val fragment = dest.imageTransferDao().getFragment(20L, 99L, 0)
+        assertNotNull(fragment)
+        assertTrue(fragment.fragmentData.contentEquals(byteArrayOf(1, 2)), "destination bytes are never overwritten")
     }
 
     @Test
