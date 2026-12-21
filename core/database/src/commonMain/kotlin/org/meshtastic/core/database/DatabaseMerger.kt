@@ -20,6 +20,7 @@ import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import co.touchlab.kermit.Logger
 import org.meshtastic.core.common.util.nowMillis
+import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.MergeMarkerEntity
 
 /**
@@ -82,6 +83,8 @@ object DatabaseMerger {
                 mergeTraceroutePositions(source, dest)
                 mergeDiscovery(source, dest)
                 mergeSignalSurveys(source, dest)
+                mergeImageMessages(source, dest)
+                mergeImageTransfers(source, dest)
                 dest.mergeMarkerDao().insertMarker(MergeMarkerEntity(sourceDbName = sourceName, mergedAt = nowMillis))
                 // Keep the defensive authority check as the final transaction statement. Teardown joins the caller's
                 // session work, so rollover waits until commit returns; this check still rolls back if authority was
@@ -197,6 +200,103 @@ object DatabaseMerger {
      * form an autoincrement-keyed FK chain (session → preset result → discovered node), so re-insert each level with a
      * fresh id and rewire the child's foreign key to the parent's newly-assigned id.
      */
+    /**
+     * Completed images use (image_id, from_num) as their application identity. Keep the destination row on
+     * collisions so the canonical conversation never displays a duplicate or silently replaces an image.
+     */
+    private suspend fun mergeImageMessages(source: MeshtasticDatabase, dest: MeshtasticDatabase) {
+        val existingKeys =
+            dest.imageMessageDao().getAllSnapshot().mapTo(mutableSetOf()) { it.imageId to it.fromNum }
+        source.imageMessageDao().getAllSnapshot().forEach { image ->
+            if (existingKeys.add(image.imageId to image.fromNum)) {
+                dest.imageMessageDao().insert(image.copy(id = 0L))
+            }
+        }
+    }
+
+    /**
+     * Transfer rows are keyed by sender + image ID, and fragments by that key + index. Missing rows are copied;
+     * identical fragments are deduplicated. Metadata or byte conflicts mark the canonical transfer CONFLICT and
+     * never overwrite its existing fragment bytes.
+     */
+    private suspend fun mergeImageTransfers(source: MeshtasticDatabase, dest: MeshtasticDatabase) {
+        val sourceDao = source.imageTransferDao()
+        val destDao = dest.imageTransferDao()
+        sourceDao.getAllTransfersSnapshot().forEach { incoming ->
+            val incomingFragments = sourceDao.getFragments(incoming.senderNode, incoming.imageId)
+            val existing = destDao.getTransfer(incoming.senderNode, incoming.imageId)
+            if (existing == null) {
+                destDao.insertTransferIgnore(incoming)
+                destDao.insertFragmentsIgnore(incomingFragments)
+                return@forEach
+            }
+
+            val metadataMatches =
+                existing.fragmentCount == incoming.fragmentCount &&
+                    existing.encodedSize == incoming.encodedSize &&
+                    existing.imageCrc32 == incoming.imageCrc32 &&
+                    existing.isOutgoing == incoming.isOutgoing
+            if (!metadataMatches) {
+                destDao.updateTransfer(
+                    existing.copy(
+                        state = ImageTransferEntity.STATE_CONFLICT,
+                        updatedAt = maxOf(existing.updatedAt, incoming.updatedAt),
+                    ),
+                )
+                return@forEach
+            }
+
+            val destinationFragments =
+                destDao.getFragments(existing.senderNode, existing.imageId).associateBy { it.fragmentIndex }
+            var hasFragmentConflict = false
+            incomingFragments.forEach { fragment ->
+                val previous = destinationFragments[fragment.fragmentIndex]
+                when {
+                    previous == null -> destDao.insertFragmentIgnore(fragment)
+                    !previous.fragmentData.contentEquals(fragment.fragmentData) -> hasFragmentConflict = true
+                    fragment.updatedAt > previous.updatedAt -> {
+                        destDao.updateFragment(
+                            fragment.copy(attemptCount = maxOf(previous.attemptCount, fragment.attemptCount)),
+                        )
+                    }
+                }
+            }
+
+            val mergedRound = maxOf(existing.recoveryRound, incoming.recoveryRound)
+            val mergedMask =
+                when {
+                    incoming.recoveryRound > existing.recoveryRound -> incoming.requestedMask
+                    incoming.recoveryRound < existing.recoveryRound -> existing.requestedMask
+                    else -> existing.requestedMask or incoming.requestedMask
+                }
+            val mergedState =
+                when {
+                    hasFragmentConflict -> ImageTransferEntity.STATE_CONFLICT
+                    existing.state == ImageTransferEntity.STATE_CONFLICT ||
+                        incoming.state == ImageTransferEntity.STATE_CONFLICT -> ImageTransferEntity.STATE_CONFLICT
+                    incoming.updatedAt > existing.updatedAt -> incoming.state
+                    else -> existing.state
+                }
+            destDao.updateTransfer(
+                existing.copy(
+                    lastFragmentAt = maxOf(existing.lastFragmentAt, incoming.lastFragmentAt),
+                    lastInitialDispatchAt = maxNullable(existing.lastInitialDispatchAt, incoming.lastInitialDispatchAt),
+                    recoveryRound = mergedRound,
+                    requestedMask = mergedMask,
+                    state = mergedState,
+                    updatedAt = maxOf(existing.updatedAt, incoming.updatedAt),
+                ),
+            )
+        }
+    }
+
+    private fun maxNullable(first: Long?, second: Long?): Long? =
+        when {
+            first == null -> second
+            second == null -> first
+            else -> maxOf(first, second)
+        }
+
     private suspend fun mergeDiscovery(source: MeshtasticDatabase, dest: MeshtasticDatabase) {
         val src = source.discoveryDao()
         val dst = dest.discoveryDao()
