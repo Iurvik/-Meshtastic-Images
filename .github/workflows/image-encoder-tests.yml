@@ -30,8 +30,11 @@ jobs:
       - name: Compile Android main
         run: ./gradlew :feature:messaging:compileAndroidMain
 
-      - name: Run image encoder tests
-        run: ./gradlew :feature:messaging:jvmTest --tests "org.meshtastic.feature.messaging.images.ImageEncoderTest"
+      - name: Run image protocol and encoder tests
+        run: |
+          ./gradlew :feature:messaging:jvmTest \
+            --tests "org.meshtastic.feature.messaging.images.ImageEncoderTest" \
+            --tests "org.meshtastic.feature.messaging.images.ImageTransferProtocolTest"
 
       - name: Build Android APK
         run: ./gradlew androidApp:assembleFdroidDebug -Pci=true -Pkotlin.daemon.useFallbackStrategy=false --parallel --configuration-cache -Dorg.gradle.isolated-projects=false
