@@ -1,5 +1,7 @@
 package org.meshtastic.feature.messaging.images
 
+import org.meshtastic.core.repository.images.ImageTransferProtocol
+
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
