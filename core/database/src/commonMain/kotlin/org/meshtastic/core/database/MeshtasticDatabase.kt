@@ -174,9 +174,8 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         AutoMigration(from = 68, to = 69),
         AutoMigration(from = 69, to = 70, spec = AutoMigration69to70::class),
         AutoMigration(from = 70, to = 71),
-        AutoMigration(from = 71, to = 72),
     ],
-    version = 72,
+    version = 71,
     exportSchema = true,
 )
 @androidx.room3.ConstructedBy(MeshtasticDatabaseConstructor::class)
