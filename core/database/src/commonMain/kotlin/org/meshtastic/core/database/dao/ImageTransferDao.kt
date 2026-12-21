@@ -1,0 +1,142 @@
+/*
+ * Copyright (c) 2026 Meshtastic LLC
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation, either version 3
+ * of the License, or (at your option) any later version.
+ */
+package org.meshtastic.core.database.dao
+
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
+import androidx.room3.Query
+import androidx.room3.Transaction
+import androidx.room3.Update
+import kotlinx.coroutines.flow.Flow
+import org.meshtastic.core.database.entity.ImageTransferEntity
+import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+
+@Dao
+interface ImageTransferDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTransfer(transfer: ImageTransferEntity)
+
+    @Update
+    suspend fun updateTransfer(transfer: ImageTransferEntity)
+
+    @Query("SELECT * FROM image_transfer WHERE sender_node = :senderNode AND image_id = :imageId LIMIT 1")
+    suspend fun getTransfer(senderNode: Long, imageId: Long): ImageTransferEntity?
+
+    @Query(
+        "SELECT * FROM image_transfer WHERE state = :state ORDER BY updated_at ASC",
+    )
+    suspend fun getTransfersByState(state: String): List<ImageTransferEntity>
+
+    @Query("SELECT * FROM image_transfer WHERE updated_at < :cutoff")
+    suspend fun getExpiredTransfers(cutoff: Long): List<ImageTransferEntity>
+
+    @Query("SELECT * FROM image_transfer WHERE updated_at < :cutoff")
+    fun observeExpiredTransfers(cutoff: Long): Flow<List<ImageTransferEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertFragmentIgnore(fragment: ImageTransferFragmentEntity): Long
+
+    @Update
+    suspend fun updateFragment(fragment: ImageTransferFragmentEntity)
+
+    @Query(
+        "SELECT * FROM image_transfer_fragment " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId ORDER BY fragment_index ASC",
+    )
+    suspend fun getFragments(senderNode: Long, imageId: Long): List<ImageTransferFragmentEntity>
+
+    @Query(
+        "SELECT * FROM image_transfer_fragment " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND fragment_index = :fragmentIndex LIMIT 1",
+    )
+    suspend fun getFragment(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+    ): ImageTransferFragmentEntity?
+
+    @Query(
+        "SELECT * FROM image_transfer_fragment " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND status = :status " +
+            "ORDER BY fragment_index ASC",
+    )
+    suspend fun getFragmentsByStatus(
+        senderNode: Long,
+        imageId: Long,
+        status: String,
+    ): List<ImageTransferFragmentEntity>
+
+    @Query(
+        "UPDATE image_transfer_fragment SET status = :status, dispatched_at = :dispatchedAt, " +
+            "queue_receipt = :queueReceipt, attempt_count = attempt_count + 1, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND fragment_index = :fragmentIndex",
+    )
+    suspend fun recordFragmentDispatch(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        status: String,
+        dispatchedAt: Long?,
+        queueReceipt: String?,
+        updatedAt: Long,
+    ): Int
+
+    @Query(
+        "UPDATE image_transfer SET last_initial_dispatch_at = :dispatchedAt, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId",
+    )
+    suspend fun recordInitialDispatch(senderNode: Long, imageId: Long, dispatchedAt: Long, updatedAt: Long): Int
+
+    @Query(
+        "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId",
+    )
+    suspend fun updateRecoveryState(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        requestedMask: Int,
+        updatedAt: Long,
+    ): Int
+
+    @Query("DELETE FROM image_transfer WHERE sender_node = :senderNode AND image_id = :imageId")
+    suspend fun deleteTransfer(senderNode: Long, imageId: Long): Int
+
+    @Query("DELETE FROM image_transfer WHERE updated_at < :cutoff")
+    suspend fun deleteExpiredTransfers(cutoff: Long): Int
+
+    @Transaction
+    suspend fun saveTransferWithFragment(
+        transfer: ImageTransferEntity,
+        fragment: ImageTransferFragmentEntity,
+    ): Long {
+        val existing = getTransfer(transfer.senderNode, transfer.imageId)
+        if (existing == null) {
+            insertTransfer(transfer)
+        } else {
+            require(
+                existing.fragmentCount == transfer.fragmentCount &&
+                    existing.encodedSize == transfer.encodedSize &&
+                    existing.imageCrc32 == transfer.imageCrc32 &&
+                    existing.isOutgoing == transfer.isOutgoing,
+            ) { "Conflicting image transfer metadata" }
+            updateTransfer(transfer.copy(createdAt = existing.createdAt))
+        }
+
+        val previous = getFragment(fragment.senderNode, fragment.imageId, fragment.fragmentIndex)
+        if (previous != null) {
+            require(previous.fragmentData.contentEquals(fragment.fragmentData)) {
+                "Conflicting duplicate image fragment"
+            }
+            return 0L
+        }
+        return insertFragmentIgnore(fragment)
+    }
+}
