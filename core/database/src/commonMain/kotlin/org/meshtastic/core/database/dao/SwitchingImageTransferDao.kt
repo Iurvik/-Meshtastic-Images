@@ -1,0 +1,117 @@
+/*
+ * Copyright (c) 2026 Meshtastic LLC
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation, either version 3
+ * of the License, or (at your option) any later version.
+ */
+package org.meshtastic.core.database.dao
+
+import kotlinx.coroutines.flow.Flow
+import org.meshtastic.core.database.DatabaseProvider
+import org.meshtastic.core.database.entity.ImageTransferEntity
+import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+
+/**
+ * Resolves the active per-device database for every transfer operation.
+ *
+ * Writes use [DatabaseProvider.withDb] so transport database merges cannot retire a database while transfer state is
+ * being persisted. Reads use [DatabaseProvider.withReadDb], while long-lived observation re-latches on DB switches.
+ */
+class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : ImageTransferDao {
+    override suspend fun insertTransfer(transfer: ImageTransferEntity) {
+        dbManager.withDb { it.imageTransferDao().insertTransfer(transfer) }
+    }
+
+    override suspend fun updateTransfer(transfer: ImageTransferEntity) {
+        dbManager.withDb { it.imageTransferDao().updateTransfer(transfer) }
+    }
+
+    override suspend fun getTransfer(senderNode: Long, imageId: Long): ImageTransferEntity? =
+        dbManager.withReadDb { it.imageTransferDao().getTransfer(senderNode, imageId) }
+
+    override suspend fun getTransfersByState(state: String): List<ImageTransferEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getTransfersByState(state) }
+
+    override suspend fun getExpiredTransfers(cutoff: Long): List<ImageTransferEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getExpiredTransfers(cutoff) }
+
+    override fun observeExpiredTransfers(cutoff: Long): Flow<List<ImageTransferEntity>> =
+        dbManager.observeCurrentDb("ImageTransferDao.observeExpiredTransfers") {
+            it.imageTransferDao().observeExpiredTransfers(cutoff)
+        }
+
+    override suspend fun insertFragmentIgnore(fragment: ImageTransferFragmentEntity): Long =
+        dbManager.withDb { it.imageTransferDao().insertFragmentIgnore(fragment) } ?: -1L
+
+    override suspend fun updateFragment(fragment: ImageTransferFragmentEntity) {
+        dbManager.withDb { it.imageTransferDao().updateFragment(fragment) }
+    }
+
+    override suspend fun getFragments(senderNode: Long, imageId: Long): List<ImageTransferFragmentEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getFragments(senderNode, imageId) }
+
+    override suspend fun getFragment(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+    ): ImageTransferFragmentEntity? =
+        dbManager.withReadDb { it.imageTransferDao().getFragment(senderNode, imageId, fragmentIndex) }
+
+    override suspend fun getFragmentsByStatus(
+        senderNode: Long,
+        imageId: Long,
+        status: String,
+    ): List<ImageTransferFragmentEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getFragmentsByStatus(senderNode, imageId, status) }
+
+    override suspend fun recordFragmentDispatch(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        status: String,
+        dispatchedAt: Long?,
+        queueReceipt: String?,
+        updatedAt: Long,
+    ): Int =
+        dbManager.withDb {
+            it.imageTransferDao().recordFragmentDispatch(
+                senderNode,
+                imageId,
+                fragmentIndex,
+                status,
+                dispatchedAt,
+                queueReceipt,
+                updatedAt,
+            )
+        } ?: 0
+
+    override suspend fun recordInitialDispatch(senderNode: Long, imageId: Long, dispatchedAt: Long, updatedAt: Long): Int =
+        dbManager.withDb {
+            it.imageTransferDao().recordInitialDispatch(senderNode, imageId, dispatchedAt, updatedAt)
+        } ?: 0
+
+    override suspend fun updateRecoveryState(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        requestedMask: Int,
+        updatedAt: Long,
+    ): Int =
+        dbManager.withDb {
+            it.imageTransferDao().updateRecoveryState(senderNode, imageId, round, requestedMask, updatedAt)
+        } ?: 0
+
+    override suspend fun deleteTransfer(senderNode: Long, imageId: Long): Int =
+        dbManager.withDb { it.imageTransferDao().deleteTransfer(senderNode, imageId) } ?: 0
+
+    override suspend fun deleteExpiredTransfers(cutoff: Long): Int =
+        dbManager.withDb { it.imageTransferDao().deleteExpiredTransfers(cutoff) } ?: 0
+
+    override suspend fun saveTransferWithFragment(
+        transfer: ImageTransferEntity,
+        fragment: ImageTransferFragmentEntity,
+    ): Long =
+        dbManager.withDb { it.imageTransferDao().saveTransferWithFragment(transfer, fragment) } ?: -1L
+}
