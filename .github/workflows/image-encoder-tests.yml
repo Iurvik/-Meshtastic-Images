@@ -34,7 +34,7 @@ jobs:
         run: |
           ./gradlew :feature:messaging:jvmTest \
             --tests "org.meshtastic.feature.messaging.images.ImageEncoderTest" \
-            --tests "org.meshtastic.feature.messaging.images.ImageTransferProtocolTest" \\
+            --tests "org.meshtastic.feature.messaging.images.ImageTransferProtocolTest" \
             --tests "org.meshtastic.feature.messaging.images.ImageTransferAssemblerTest"
 
       - name: Build Android APK
