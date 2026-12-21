@@ -34,7 +34,8 @@ jobs:
         run: |
           ./gradlew :feature:messaging:jvmTest \
             --tests "org.meshtastic.feature.messaging.images.ImageEncoderTest" \
-            --tests "org.meshtastic.feature.messaging.images.ImageTransferProtocolTest"
+            --tests "org.meshtastic.feature.messaging.images.ImageTransferProtocolTest" \\
+            --tests "org.meshtastic.feature.messaging.images.ImageTransferAssemblerTest"
 
       - name: Build Android APK
         run: ./gradlew androidApp:assembleFdroidDebug -Pci=true -Pkotlin.daemon.useFallbackStrategy=false --parallel --configuration-cache -Dorg.gradle.isolated-projects=false
