@@ -116,8 +116,6 @@ class MeshtasticDatabaseMigrationTest {
         const val SIGNAL_SAMPLE_TO_VERSION = 69
         const val MY_NODE_COLUMNS_FROM_VERSION = 69
         const val MY_NODE_COLUMNS_TO_VERSION = 70
-        const val IMAGE_TRANSFER_FROM_VERSION = 71
-        const val IMAGE_TRANSFER_TO_VERSION = 72
         const val QUERY_PLAN_DETAIL_COLUMN = 3
 
         /** Every hand-written migration, which a walk across 52→53, 63→64 or 67→68 must be given. */
