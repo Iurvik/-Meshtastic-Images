@@ -105,11 +105,13 @@ class ImageTransferAssemblerTest {
     @Test
     fun rejectsCompletedImageWithWrongCrc32AndDropsInvalidAssembly() {
         val (encoded, packets) = twoPackets()
+        val wrongCrc = ImageCrc.calculate(encoded) xor 1L
+        val corruptedPackets = packets.map { it.copy(imageCrc32 = wrongCrc) }
         val assembler = ImageTransferAssembler()
-        assembler.add(1, packets[0])
+        assembler.add(1, corruptedPackets[0])
 
         assertFailsWith<IllegalArgumentException> {
-            assembler.add(1, packets[1].copy(imageCrc32 = ImageCrc.calculate(encoded) xor 1L))
+            assembler.add(1, corruptedPackets[1])
         }
         assertNull(assembler.getProgress(1, 42))
     }
