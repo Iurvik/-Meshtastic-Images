@@ -20,6 +20,9 @@ interface ImageMessageDao {
     @Insert
     suspend fun insert(image: ImageMessageEntity): Long
 
+    @Query("SELECT * FROM image_message ORDER BY received_time ASC, id ASC")
+    suspend fun getAllSnapshot(): List<ImageMessageEntity>
+
     @Query(
         "SELECT * FROM image_message " +
             "WHERE contact_key = :contactKey " +
