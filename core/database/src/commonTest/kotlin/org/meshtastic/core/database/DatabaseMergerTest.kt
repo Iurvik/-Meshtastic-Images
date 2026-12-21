@@ -377,8 +377,8 @@ class DatabaseMergerTest {
 
         val transfer = dest.imageTransferDao().getTransfer(10L, 42L)
         assertNotNull(transfer)
-        assertEquals(30, transfer.lastFragmentAt)
-        assertEquals(25, transfer.lastInitialDispatchAt)
+        assertEquals(30L, transfer.lastFragmentAt)
+        assertEquals(25L, transfer.lastInitialDispatchAt)
         assertEquals(2, transfer.recoveryRound)
         assertEquals(0b100, transfer.requestedMask)
         assertEquals(2, dest.imageTransferDao().getFragments(10L, 42L).size)
