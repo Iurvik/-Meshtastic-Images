@@ -1,5 +1,7 @@
 package org.meshtastic.feature.messaging.images
 
+import org.meshtastic.core.repository.images.ImageTransferProtocol
+
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.TimeMark
