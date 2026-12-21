@@ -29,6 +29,12 @@ interface ImageTransferDao {
     @Query("SELECT * FROM image_transfer WHERE sender_node = :senderNode AND image_id = :imageId LIMIT 1")
     suspend fun getTransfer(senderNode: Long, imageId: Long): ImageTransferEntity?
 
+    @Query("SELECT * FROM image_transfer ORDER BY sender_node, image_id")
+    suspend fun getAllTransfersSnapshot(): List<ImageTransferEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTransferIgnore(transfer: ImageTransferEntity): Long
+
     @Query(
         "SELECT * FROM image_transfer WHERE state = :state ORDER BY updated_at ASC",
     )
@@ -42,6 +48,9 @@ interface ImageTransferDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertFragmentIgnore(fragment: ImageTransferFragmentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertFragmentsIgnore(fragments: List<ImageTransferFragmentEntity>): List<Long>
 
     @Update
     suspend fun updateFragment(fragment: ImageTransferFragmentEntity)
