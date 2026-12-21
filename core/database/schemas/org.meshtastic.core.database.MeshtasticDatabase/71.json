@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 71,
-    "identityHash": "25251f8f5c0b249fc8324a1842bb0e28",
+    "identityHash": "c5913b73885cd0f448de833cda051a94",
     "entities": [
       {
         "tableName": "my_node",
@@ -2124,6 +2124,216 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_image_message_image_id_from_num` ON `${TABLE_NAME}` (`image_id`, `from_num`)"
+          }
+        ]
+      },
+      {
+        "tableName": "image_transfer",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sender_node` INTEGER NOT NULL, `image_id` INTEGER NOT NULL, `fragment_count` INTEGER NOT NULL, `encoded_size` INTEGER NOT NULL, `image_crc32` INTEGER NOT NULL, `is_outgoing` INTEGER NOT NULL, `contact_key` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `last_fragment_at` INTEGER NOT NULL, `last_initial_dispatch_at` INTEGER, `recovery_round` INTEGER NOT NULL, `requested_mask` INTEGER NOT NULL, `state` TEXT NOT NULL, PRIMARY KEY(`sender_node`, `image_id`))",
+        "fields": [
+          {
+            "fieldPath": "senderNode",
+            "columnName": "sender_node",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imageId",
+            "columnName": "image_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fragmentCount",
+            "columnName": "fragment_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "encodedSize",
+            "columnName": "encoded_size",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imageCrc32",
+            "columnName": "image_crc32",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isOutgoing",
+            "columnName": "is_outgoing",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contactKey",
+            "columnName": "contact_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastFragmentAt",
+            "columnName": "last_fragment_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastInitialDispatchAt",
+            "columnName": "last_initial_dispatch_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "recoveryRound",
+            "columnName": "recovery_round",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requestedMask",
+            "columnName": "requested_mask",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sender_node",
+            "image_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_image_transfer_updated_at",
+            "unique": false,
+            "columnNames": [
+              "updated_at"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_image_transfer_updated_at` ON `${TABLE_NAME}` (`updated_at`)"
+          },
+          {
+            "name": "index_image_transfer_is_outgoing_state",
+            "unique": false,
+            "columnNames": [
+              "is_outgoing",
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_image_transfer_is_outgoing_state` ON `${TABLE_NAME}` (`is_outgoing`, `state`)"
+          }
+        ]
+      },
+      {
+        "tableName": "image_transfer_fragment",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sender_node` INTEGER NOT NULL, `image_id` INTEGER NOT NULL, `fragment_index` INTEGER NOT NULL, `fragment_data` BLOB NOT NULL, `status` TEXT NOT NULL, `dispatched_at` INTEGER, `queue_receipt` TEXT, `attempt_count` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`sender_node`, `image_id`, `fragment_index`), FOREIGN KEY(`sender_node`, `image_id`) REFERENCES `image_transfer`(`sender_node`, `image_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "senderNode",
+            "columnName": "sender_node",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imageId",
+            "columnName": "image_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fragmentIndex",
+            "columnName": "fragment_index",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fragmentData",
+            "columnName": "fragment_data",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dispatchedAt",
+            "columnName": "dispatched_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "queueReceipt",
+            "columnName": "queue_receipt",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attempt_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sender_node",
+            "image_id",
+            "fragment_index"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_image_transfer_fragment_sender_node_image_id",
+            "unique": false,
+            "columnNames": [
+              "sender_node",
+              "image_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_image_transfer_fragment_sender_node_image_id` ON `${TABLE_NAME}` (`sender_node`, `image_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "image_transfer",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "sender_node",
+              "image_id"
+            ],
+            "referencedColumns": [
+              "sender_node",
+              "image_id"
+            ]
           }
         ]
       }
