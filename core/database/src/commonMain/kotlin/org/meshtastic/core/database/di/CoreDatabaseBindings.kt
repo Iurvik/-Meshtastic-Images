@@ -22,7 +22,9 @@ import dev.zacsweers.metro.ContributesTo
 import dev.zacsweers.metro.Provides
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.dao.DiscoveryDao
+import org.meshtastic.core.database.dao.ImageTransferDao
 import org.meshtastic.core.database.dao.SwitchingDiscoveryDao
+import org.meshtastic.core.database.dao.SwitchingImageTransferDao
 
 @ContributesTo(AppScope::class)
 @BindingContainer
@@ -34,4 +36,9 @@ object CoreDatabaseBindings {
      */
     @Provides
     fun provideDiscoveryDao(databaseProvider: DatabaseProvider): DiscoveryDao = SwitchingDiscoveryDao(databaseProvider)
+
+    /** Transfer workers outlive individual radio database instances, so their DAO must follow database switches. */
+    @Provides
+    fun provideImageTransferDao(databaseProvider: DatabaseProvider): ImageTransferDao =
+        SwitchingImageTransferDao(databaseProvider)
 }
