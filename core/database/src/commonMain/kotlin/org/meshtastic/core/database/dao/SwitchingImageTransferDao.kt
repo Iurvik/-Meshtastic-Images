@@ -31,6 +31,15 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
     override suspend fun getTransfer(senderNode: Long, imageId: Long): ImageTransferEntity? =
         dbManager.withReadDb { it.imageTransferDao().getTransfer(senderNode, imageId) }
 
+    override suspend fun getAllTransfersSnapshot(): List<ImageTransferEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getAllTransfersSnapshot() }
+
+    override suspend fun insertTransferIgnore(transfer: ImageTransferEntity): Long =
+        dbManager.withDb { it.imageTransferDao().insertTransferIgnore(transfer) } ?: -1L
+
+    override suspend fun insertFragmentsIgnore(fragments: List<ImageTransferFragmentEntity>): List<Long> =
+        dbManager.withDb { it.imageTransferDao().insertFragmentsIgnore(fragments) } ?: emptyList()
+
     override suspend fun getTransfersByState(state: String): List<ImageTransferEntity> =
         dbManager.withReadDb { it.imageTransferDao().getTransfersByState(state) }
 
