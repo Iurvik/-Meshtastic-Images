@@ -27,7 +27,7 @@ class ImageTransferPacketHandlerImpl(
     private val databaseProvider: DatabaseProvider,
 ) : ImageTransferPacketHandler {
 
-    override suspend fun handleReceived(packet: MeshPacket, channel: Int) {
+    override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
         val payload = packet.decoded?.payload?.toByteArray() ?: return
         if (!payload.isImageFragmentEnvelope()) return
 
@@ -47,7 +47,7 @@ class ImageTransferPacketHandlerImpl(
             encodedSize = fragment.encodedSize,
             imageCrc32 = fragment.imageCrc32,
             isOutgoing = false,
-            contactKey = "$channel${senderNode.toUInt()}",
+            contactKey = contactKey,
             createdAt = timestamp,
             updatedAt = timestamp,
             lastFragmentAt = timestamp,
