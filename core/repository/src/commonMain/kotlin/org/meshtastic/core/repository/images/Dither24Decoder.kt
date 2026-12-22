@@ -27,6 +27,7 @@ object Dither24Decoder {
         val chromaRed: IntArray,
         val missingRows: Int,
     )
+        val receivedRows: BooleanArray,
 
     data class VectorImage(
         val gridWidth: Int,
@@ -39,6 +40,7 @@ object Dither24Decoder {
         val chromaRed: IntArray,
         val missingRows: Int,
     )
+        val receivedRows: BooleanArray,
 
     sealed interface DecodedImage {
         data class Raster(val image: RasterImage) : DecodedImage
@@ -103,6 +105,7 @@ object Dither24Decoder {
             chromaBlue = chromaBlue,
             chromaRed = chromaRed,
             missingRows = receivedRows.count { !it },
+            receivedRows = receivedRows,
         )
     }
 
@@ -204,6 +207,7 @@ object Dither24Decoder {
             chromaBlue = chromaBlue,
             chromaRed = chromaRed,
             missingRows = receivedRows.count { !it },
+            receivedRows = receivedRows,
         )
     }
 
