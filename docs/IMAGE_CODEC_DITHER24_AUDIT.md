@@ -118,7 +118,18 @@ A Kotlin port must preserve byte-for-byte behavior, integer overflow semantics, 
 7. The row-distribution comment is more specific than the actual weighted assignment algorithm.
 8. Encoder preprocessing uses browser canvas and UI parameters (gamma, saturation, vector threshold/contour tolerance and working resolution). These are sender-side choices; the receiver only needs the on-wire decode parameters.
 
-## 7. Required work before production integration
+## 7. Implementation status — strict packet envelope
+
+Implemented in `core/repository/.../images/Dither24Codec.kt`:
+
+- parses the three-byte Dither24 header;
+- validates supported modes, orientation, packet count (reference profile 5..12), index, reserved `extra`, and mode-specific parameters;
+- validates raster dimensions/quality and vector grid/cell combinations;
+- validates a complete packet set in arbitrary arrival order and rejects missing/duplicate indexes or transfer-wide metadata mismatches.
+
+Tests are in `feature/messaging/.../images/Dither24CodecTest.kt` and cover raster/vector, portrait/landscape, out-of-order packets, incomplete sets, duplicates, and malformed/inconsistent headers. These tests validate framing only; they do **not** claim to decode the entropy-coded body.
+
+## 8. Required work before production integration
 
 1. Freeze a normative codec profile: header validation, mode-specific fields, arithmetic coder, plane layout, coordinate bounds, and malformed-input behavior.
 2. Produce golden packet sets for raster and vector from deterministic synthetic images, including packet sizes and expected decoded planes/geometry.
@@ -127,6 +138,6 @@ A Kotlin port must preserve byte-for-byte behavior, integer overflow semantics, 
 5. Add adversarial tests: truncated streams, invalid counts/indexes, inconsistent headers, duplicate/conflicting packet indexes, invalid vector coordinates, oversized contour/point counts, and all packet-loss subsets.
 6. Only then connect completed decoded pixels to `ImageMessageEntity`. Encoded codec bytes must never be stored as display-ready image bytes.
 
-## 8. Implementation boundary
+## 9. Implementation boundary
 
 Do not change the agreed outer transport header, CRC rules, recovery messages, pacing, or Room transfer persistence to accommodate the codec. The codec is a payload format carried inside the already-defined outer image fragments.
