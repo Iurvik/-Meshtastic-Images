@@ -39,8 +39,8 @@ object Dither24Decoder {
         val chromaBlue: IntArray,
         val chromaRed: IntArray,
         val missingRows: Int,
-    )
         val receivedRows: BooleanArray,
+    )
 
     sealed interface DecodedImage {
         data class Raster(val image: RasterImage) : DecodedImage
