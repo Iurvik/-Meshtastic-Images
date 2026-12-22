@@ -39,8 +39,8 @@ object Dither24Renderer {
         val red = image.chromaRed.copyOf()
                 val y = IntArray(image.luminance.size) { image.luminance[it] * 17 }
         val chroma = guidedUpsample(
-            blue = blue,
-            red = red,
+            blue = DoubleArray(blue.size) { (blue[it] - 7) * 80.0 / 7.0 },
+            red = DoubleArray(red.size) { (red[it] - 7) * 80.0 / 7.0 },
             blockWidth = image.blockWidth,
             blockHeight = image.blockHeight,
             blockSize = 4,
@@ -64,8 +64,7 @@ object Dither24Renderer {
         require(image.chromaBlue.size == blockWidth * blockHeight)
         require(image.chromaRed.size == blockWidth * blockHeight)
 
-        val dominantTone = IntArray(blockWidth * blockHeight)
-        val referenceLuma = IntArray(blockWidth * blockHeight)
+                val referenceLuma = IntArray(blockWidth * blockHeight)
         for (by in 0 until blockHeight) {
             for (bx in 0 until blockWidth) {
                 val counts = IntArray(4)
@@ -77,8 +76,7 @@ object Dither24Renderer {
                 var dominant = 0
                 for (tone in 1..3) if (counts[tone] > counts[dominant]) dominant = tone
                 val index = by * blockWidth + bx
-                dominantTone[index] = dominant
-                referenceLuma[index] = image.toneValues[dominant]
+                                referenceLuma[index] = image.toneValues[dominant]
             }
         }
 
@@ -192,8 +190,8 @@ object Dither24Renderer {
     }
 
     private fun guidedUpsample(
-        blue: IntArray,
-        red: IntArray,
+        blue: DoubleArray,
+        red: DoubleArray,
         blockWidth: Int,
         blockHeight: Int,
         blockSize: Int,
@@ -260,9 +258,11 @@ object Dither24Renderer {
             val cb = blue[i] * saturation
             val cr = red[i] * saturation
             val y = luma[i].toDouble()
-            val r = clampByte(y + cr / 0.713)
-            val b = clampByte(y + cb / 0.564)
-            val g = clampByte((y - 0.299 * r - 0.114 * b) / 0.587)
+            val rawRed = y + cr / 0.713
+            val rawBlue = y + cb / 0.564
+            val r = clampByte(rawRed)
+            val b = clampByte(rawBlue)
+            val g = clampByte((y - 0.299 * rawRed - 0.114 * rawBlue) / 0.587)
             val offset = i * 4
             pixels[offset] = r.toByte()
             pixels[offset + 1] = g.toByte()
