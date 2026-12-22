@@ -2,9 +2,9 @@
  * Copyright (c) 2026 Meshtastic LLC
  *
  * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License
- * as published by the Free Software Foundation, either version 3
- * of the License, or (at your option) any later version.
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  */
 package org.meshtastic.core.database.dao
 
@@ -127,19 +127,31 @@ interface ImageTransferDao {
         fragment: ImageTransferFragmentEntity,
     ): Long {
         val existing = getTransfer(transfer.senderNode, transfer.imageId)
-        if (existing == null) {
-            insertTransfer(transfer)
-        } else {
+        if (existing != null) {
             require(
                 existing.fragmentCount == transfer.fragmentCount &&
                     existing.encodedSize == transfer.encodedSize &&
                     existing.imageCrc32 == transfer.imageCrc32 &&
                     existing.isOutgoing == transfer.isOutgoing,
             ) { "Conflicting image transfer metadata" }
+        }
+
+        // A retransmitted identical fragment is not new progress. In particular, it must not refresh
+        // lastFragmentAt, otherwise repeated duplicates could indefinitely postpone recovery.
+        val previous = getFragment(fragment.senderNode, fragment.imageId, fragment.fragmentIndex)
+        if (previous != null) {
+            require(previous.fragmentData.contentEquals(fragment.fragmentData)) {
+                "Conflicting duplicate image fragment"
+            }
+            return 0L
+        }
+
+        if (existing == null) {
+            insertTransfer(transfer)
+        } else {
             updateTransfer(
                 transfer.copy(
                     createdAt = existing.createdAt,
-                    // A newly received fragment must not roll back independently persisted sender/recovery state.
                     lastFragmentAt = maxOf(existing.lastFragmentAt, transfer.lastFragmentAt),
                     lastInitialDispatchAt = existing.lastInitialDispatchAt,
                     recoveryRound = existing.recoveryRound,
@@ -148,14 +160,6 @@ interface ImageTransferDao {
                     updatedAt = maxOf(existing.updatedAt, transfer.updatedAt),
                 ),
             )
-        }
-
-        val previous = getFragment(fragment.senderNode, fragment.imageId, fragment.fragmentIndex)
-        if (previous != null) {
-            require(previous.fragmentData.contentEquals(fragment.fragmentData)) {
-                "Conflicting duplicate image fragment"
-            }
-            return 0L
         }
         return insertFragmentIgnore(fragment)
     }
