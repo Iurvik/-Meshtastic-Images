@@ -11,8 +11,8 @@ import kotlin.math.roundToInt
 /**
  * Reconstructs display-ready RGBA pixels from Dither24 decoded planes.
  *
- * The reconstruction follows the reference dither24.html pipeline: interpolate absent chroma
- * rows, edge-guided chroma upsampling, vector tone-mask rendering, and YCbCr-to-RGB conversion.
+ * The reconstruction follows the reference dither24.html pipeline: edge-guided chroma
+ * upsampling, vector tone-mask rendering, and YCbCr-to-RGB conversion.
  */
 object Dither24Renderer {
     data class RgbaImage(
@@ -37,7 +37,7 @@ object Dither24Renderer {
 
         val blue = image.chromaBlue.copyOf()
         val red = image.chromaRed.copyOf()
-                val y = IntArray(image.luminance.size) { image.luminance[it] * 17 }
+        val y = IntArray(image.luminance.size) { image.luminance[it] * 17 }
         val chroma = guidedUpsample(
             blue = DoubleArray(blue.size) { (blue[it] - 7) * 80.0 / 7.0 },
             red = DoubleArray(red.size) { (red[it] - 7) * 80.0 / 7.0 },
@@ -248,8 +248,8 @@ object Dither24Renderer {
         width: Int,
         height: Int,
         luma: IntArray,
-        blue: IntArray,
-        red: IntArray,
+        blue: DoubleArray,
+        red: DoubleArray,
         saturation: Double,
     ): RgbaImage {
         require(saturation.isFinite() && saturation in 0.0..2.0)
