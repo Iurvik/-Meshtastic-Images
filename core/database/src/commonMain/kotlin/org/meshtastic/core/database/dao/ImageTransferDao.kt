@@ -136,6 +136,10 @@ interface ImageTransferDao {
             ) { "Conflicting image transfer metadata" }
         }
 
+        // Terminal transfers are immutable. Late packets must not add fragments to a completed,
+        // expired, or conflicted transfer.
+        if (existing != null && existing.state != ImageTransferEntity.STATE_IN_PROGRESS) return 0L
+
         // A retransmitted identical fragment is not new progress. In particular, it must not refresh
         // lastFragmentAt, otherwise repeated duplicates could indefinitely postpone recovery.
         val previous = getFragment(fragment.senderNode, fragment.imageId, fragment.fragmentIndex)
@@ -151,6 +155,7 @@ interface ImageTransferDao {
         } else {
             updateTransfer(
                 transfer.copy(
+                    contactKey = existing.contactKey,
                     createdAt = existing.createdAt,
                     lastFragmentAt = maxOf(existing.lastFragmentAt, transfer.lastFragmentAt),
                     lastInitialDispatchAt = existing.lastInitialDispatchAt,
