@@ -37,7 +37,7 @@ jobs:
             --tests "org.meshtastic.feature.messaging.images.ImageTransferProtocolTest" \
             --tests "org.meshtastic.feature.messaging.images.ImageTransferAssemblerTest" \
             --tests "org.meshtastic.feature.messaging.images.Dither24CodecTest" \
-            --tests "org.meshtastic.feature.messaging.images.Dither24DecoderTest" \\
+            --tests "org.meshtastic.feature.messaging.images.Dither24DecoderTest" \
             --tests "org.meshtastic.feature.messaging.images.Dither24RendererTest"
 
       - name: Run Room migration tests
