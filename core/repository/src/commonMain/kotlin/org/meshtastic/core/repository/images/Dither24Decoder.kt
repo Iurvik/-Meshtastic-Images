@@ -26,8 +26,8 @@ object Dither24Decoder {
         val chromaBlue: IntArray,
         val chromaRed: IntArray,
         val missingRows: Int,
-    )
         val receivedRows: BooleanArray,
+    )
 
     data class VectorImage(
         val gridWidth: Int,
