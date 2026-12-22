@@ -98,11 +98,11 @@ class Dither24DecoderTest {
     )
 
     private val vectorPackets = listOf(
-        hex("2050012060a0e0841043a4ebc6952ed6db9acb4bdbd3d2ee21"),
-        hex("2150012060a0e08c3c53a73bddf13acbd9783052984b73bc24"),
-        hex("2250012060a0e09418e3973875c7ca52c8ae19f60449d766ab"),
-        hex("2350012060a0e08450e3a4eda714aaab710bac7a2e"),
-        hex("2450012060a0e08c34f384eda506bead"),
+        hex("2050012060a0e0841043a4ebc6952ed6dbff27c223aa193c726728787d"),
+        hex("2150012060a0e08c3c53a73bddf13acbd939df98abf5c994"),
+        hex("2250012060a0e09418e3973875c7ca52c6c757b16e8c6ef2"),
+        hex("2350012060a0e08450e3a4eda714ab64395a0cc456e83c"),
+        hex("2450012060a0e08c34f384eda506c0b39923f722131837"),
     )
 
     private val expectedRasterLuminance = IntArray(32 * 24) { index ->
