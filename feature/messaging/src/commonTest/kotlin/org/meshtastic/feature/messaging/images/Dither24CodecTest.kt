@@ -69,8 +69,8 @@ class Dither24CodecTest {
                 (0 until 5).map { index ->
                     vectorPacket(
                         index = index,
-                        toneValues = if (index == 4) byteArrayOf(40, 90, 151, 220)
-                        else byteArrayOf(40, 90, 150, 220),
+                        toneValues = if (index == 4) byteArrayOf(40.toByte(), 90.toByte(), 151.toByte(), 220.toByte())
+                        else byteArrayOf(40.toByte(), 90.toByte(), 150.toByte(), 220.toByte()),
                     )
                 },
             )
