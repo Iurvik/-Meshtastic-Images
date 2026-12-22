@@ -37,15 +37,7 @@ object Dither24Renderer {
 
         val blue = image.chromaBlue.copyOf()
         val red = image.chromaRed.copyOf()
-        val have = BooleanArray(image.blockHeight) { row ->
-            // The decoder's neutral initialization is also a valid transmitted value. Missing rows
-            // are tracked separately by count; exact row ownership is retained in decoded data.
-            true
-        }
-        // In the packet format rows are assigned sparsely; missing rows remain neutral in the
-        // decoder. Interpolation is therefore only possible when the decoder exposes row presence.
-        // Until then, neutral rows are kept neutral rather than guessed from pixel values.
-        val y = IntArray(image.luminance.size) { image.luminance[it] * 17 }
+                val y = IntArray(image.luminance.size) { image.luminance[it] * 17 }
         val chroma = guidedUpsample(
             blue = blue,
             red = red,
@@ -90,8 +82,8 @@ object Dither24Renderer {
             }
         }
 
-        val blue = IntArray(image.chromaBlue.size) { (image.chromaBlue[it] - 7) * 80 / 7 }
-        val red = IntArray(image.chromaRed.size) { (image.chromaRed[it] - 7) * 80 / 7 }
+        val blue = DoubleArray(image.chromaBlue.size) { (image.chromaBlue[it] - 7) * 80.0 / 7.0 }
+        val red = DoubleArray(image.chromaRed.size) { (image.chromaRed[it] - 7) * 80.0 / 7.0 }
         val chroma = guidedUpsample(
             blue = blue,
             red = red,
@@ -209,7 +201,7 @@ object Dither24Renderer {
         height: Int,
         luma: IntArray,
         referenceLuma: IntArray?,
-    ): Pair<IntArray, IntArray> {
+    ): Pair<DoubleArray, DoubleArray> {
         val meanLuma = referenceLuma ?: IntArray(blockWidth * blockHeight) { index ->
             val bx = index % blockWidth
             val by = index / blockWidth
@@ -219,8 +211,8 @@ object Dither24Renderer {
             }
             sum / (blockSize * blockSize)
         }
-        val outBlue = IntArray(width * height)
-        val outRed = IntArray(width * height)
+        val outBlue = DoubleArray(width * height)
+        val outRed = DoubleArray(width * height)
         val spatialSigma = 2.0 * (blockSize * 0.75) * (blockSize * 0.75)
         val rangeSigma = 2.0 * 28.0 * 28.0
         for (y in 0 until height) {
@@ -247,8 +239,8 @@ object Dither24Renderer {
                     }
                 }
                 val index = y * width + x
-                outBlue[index] = if (sumWeight == 0.0) 0 else (sumBlue / sumWeight).roundToInt()
-                outRed[index] = if (sumWeight == 0.0) 0 else (sumRed / sumWeight).roundToInt()
+                outBlue[index] = if (sumWeight == 0.0) 0 else sumBlue / sumWeight
+                outRed[index] = if (sumWeight == 0.0) 0 else sumRed / sumWeight
             }
         }
         return outBlue to outRed
