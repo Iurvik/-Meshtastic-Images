@@ -2,7 +2,9 @@
  * Copyright (c) 2026 Meshtastic LLC
  *
  * This program is free software: you can redistribute it and/or modify
- * it under the terms of the License.
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  */
 package org.meshtastic.core.database.dao
 
@@ -54,7 +56,7 @@ abstract class CommonImageTransferDaoTest {
         dao.updateRecoveryState(123L, 456L, round = 2, requestedMask = 0b101, updatedAt = 40L)
 
         // Simulate a second fragment arriving with a stale transfer snapshot.
-        val staleTransfer = original.copy(updatedAt = 25L, lastFragmentAt = 25L)
+        val staleTransfer = original.copy(contactKey = "0!999", updatedAt = 25L, lastFragmentAt = 25L)
         val secondFragment = firstFragment.copy(
             fragmentIndex = 1,
             fragmentData = byteArrayOf(4, 5, 6),
@@ -63,6 +65,7 @@ abstract class CommonImageTransferDaoTest {
         dao.saveTransferWithFragment(staleTransfer, secondFragment)
 
         val saved = requireNotNull(dao.getTransfer(123L, 456L))
+        assertEquals("0!123", saved.contactKey)
         assertEquals(10L, saved.createdAt)
         assertEquals(30L, saved.lastInitialDispatchAt)
         assertEquals(2, saved.recoveryRound)
@@ -147,4 +150,40 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(100L, saved.lastFragmentAt)
         assertEquals(byteArrayOf(1, 2, 3).toList(), dao.getFragment(123L, 456L, 0)?.fragmentData?.toList())
     }
+    @Test
+    fun terminalTransferDoesNotAcceptLateFragments() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 200L,
+            lastFragmentAt = 100L,
+            state = ImageTransferEntity.STATE_COMPLETE,
+        )
+        val first = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = 100L,
+        )
+        dao.insertTransfer(transfer)
+        dao.insertFragmentIgnore(first)
+
+        val late = first.copy(fragmentIndex = 1, fragmentData = byteArrayOf(4, 5, 6), updatedAt = 300L)
+        assertEquals(0L, dao.saveTransferWithFragment(transfer.copy(updatedAt = 300L), late))
+        assertEquals(1, dao.getFragments(123L, 456L).size)
+        assertEquals(ImageTransferEntity.STATE_COMPLETE, dao.getTransfer(123L, 456L)?.state)
+        assertEquals(200L, dao.getTransfer(123L, 456L)?.updatedAt)
+    }
+
 }
