@@ -1,0 +1,87 @@
+package org.meshtastic.feature.messaging.images
+
+import org.meshtastic.core.repository.images.Dither24Decoder
+import org.meshtastic.core.repository.images.Dither24Renderer
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class Dither24RendererTest {
+    @Test
+    fun rendersRasterLumaAsGrayscaleWhenChromaIsNeutral() {
+        val image = Dither24Decoder.RasterImage(
+            width = 8,
+            height = 8,
+            blockWidth = 2,
+            blockHeight = 2,
+            luminance = IntArray(64) { it % 16 },
+            chromaBlue = IntArray(4) { 7 },
+            chromaRed = IntArray(4) { 7 },
+            missingRows = 0,
+            receivedRows = booleanArrayOf(true, true),
+        )
+
+        val rendered = Dither24Renderer.renderRaster(image)
+
+        assertEquals(8, rendered.width)
+        assertEquals(8, rendered.height)
+        assertEquals(8 * 8 * 4, rendered.pixels.size)
+        for (i in 0 until 64) {
+            val expected = (i % 16) * 17
+            val offset = i * 4
+            assertEquals(expected, rendered.pixels[offset].toInt() and 0xFF)
+            assertEquals(expected, rendered.pixels[offset + 1].toInt() and 0xFF)
+            assertEquals(expected, rendered.pixels[offset + 2].toInt() and 0xFF)
+            assertEquals(255, rendered.pixels[offset + 3].toInt() and 0xFF)
+        }
+    }
+
+    @Test
+    fun rendersVectorBackgroundUsingFourthTone() {
+        val image = Dither24Decoder.VectorImage(
+            gridWidth = 64,
+            gridHeight = 48,
+            cellSize = 16,
+            toneValues = intArrayOf(24, 88, 152, 216),
+            layers = listOf(emptyList(), emptyList(), emptyList()),
+            chromaBlue = IntArray(12) { 7 },
+            chromaRed = IntArray(12) { 7 },
+            missingRows = 0,
+            receivedRows = BooleanArray(3) { true },
+        )
+
+        val rendered = Dither24Renderer.renderVector(image)
+
+        assertEquals(512, rendered.width)
+        assertEquals(384, rendered.height)
+        assertEquals(512 * 384 * 4, rendered.pixels.size)
+        for (i in 0 until rendered.width * rendered.height) {
+            val offset = i * 4
+            assertEquals(216, rendered.pixels[offset].toInt() and 0xFF)
+            assertEquals(216, rendered.pixels[offset + 1].toInt() and 0xFF)
+            assertEquals(216, rendered.pixels[offset + 2].toInt() and 0xFF)
+            assertEquals(255, rendered.pixels[offset + 3].toInt() and 0xFF)
+        }
+    }
+
+    @Test
+    fun rejectsInvalidSaturation() {
+        val image = Dither24Decoder.RasterImage(
+            width = 8,
+            height = 8,
+            blockWidth = 2,
+            blockHeight = 2,
+            luminance = IntArray(64),
+            chromaBlue = IntArray(4) { 7 },
+            chromaRed = IntArray(4) { 7 },
+            missingRows = 0,
+            receivedRows = BooleanArray(2) { true },
+        )
+
+        assertFailsWith<IllegalArgumentException> {
+            Dither24Renderer.renderRaster(image, saturation = Double.NaN)
+        }
+        assertTrue(image.luminance.all { it in 0..15 })
+    }
+}
