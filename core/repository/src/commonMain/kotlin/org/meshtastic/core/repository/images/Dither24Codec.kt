@@ -73,7 +73,7 @@ object Dither24Codec {
                     "Invalid Dither24 raster quality index"
                 }
                 val longSide = 32 + 4 * parameter
-                val shortSide = 4 * kotlin.math.round(longSide * 0.75 / 4.0).toInt()
+                // JavaScript Math.round() rounds positive half-values upward; keep wire dimensions identical.\n                val shortSide = 4 * kotlin.math.floor(longSide * 0.75 / 4.0 + 0.5).toInt()
                 require(packet.size > HEADER_SIZE) { "Raster packet has no encoded body" }
                 PacketHeader(
                     mode = Mode.RASTER,
