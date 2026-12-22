@@ -2,9 +2,7 @@
  * Copyright (c) 2026 Meshtastic LLC
  *
  * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License
- * as published by the Free Software Foundation, either version 3
- * of the License, or (at your option) any later version.
+ * it under the terms of the License.
  */
 package org.meshtastic.core.database.dao
 
@@ -15,6 +13,7 @@ import org.meshtastic.core.database.getInMemoryDatabaseBuilder
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 abstract class CommonImageTransferDaoTest {
     private var database: org.meshtastic.core.database.MeshtasticDatabase? = null
@@ -72,5 +71,80 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(40L, saved.updatedAt)
         assertEquals(25L, saved.lastFragmentAt)
         assertEquals(2, dao.getFragments(123L, 456L).size)
+    }
+
+    @Test
+    fun identicalDuplicateDoesNotRefreshLastFragmentTimestamp() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 100L,
+            lastFragmentAt = 100L,
+        )
+        val fragment = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = 100L,
+        )
+        dao.saveTransferWithFragment(transfer, fragment)
+
+        val duplicateTransfer = transfer.copy(updatedAt = 900L, lastFragmentAt = 900L)
+        val duplicateFragment = fragment.copy(updatedAt = 900L)
+        assertEquals(0L, dao.saveTransferWithFragment(duplicateTransfer, duplicateFragment))
+
+        val saved = requireNotNull(dao.getTransfer(123L, 456L))
+        assertEquals(100L, saved.lastFragmentAt)
+        assertEquals(100L, saved.updatedAt)
+        assertEquals(1, dao.getFragments(123L, 456L).size)
+    }
+
+    @Test
+    fun conflictingDuplicateDoesNotReplaceOriginalFragment() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 100L,
+            lastFragmentAt = 100L,
+        )
+        val fragment = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = 100L,
+        )
+        dao.saveTransferWithFragment(transfer, fragment)
+
+        assertFailsWith<IllegalArgumentException> {
+            dao.saveTransferWithFragment(
+                transfer.copy(updatedAt = 200L, lastFragmentAt = 200L),
+                fragment.copy(fragmentData = byteArrayOf(7, 8, 9), updatedAt = 200L),
+            )
+        }
+        val saved = requireNotNull(dao.getTransfer(123L, 456L))
+        assertEquals(100L, saved.lastFragmentAt)
+        assertEquals(byteArrayOf(1, 2, 3).toList(), dao.getFragment(123L, 456L, 0)?.fragmentData?.toList())
     }
 }
