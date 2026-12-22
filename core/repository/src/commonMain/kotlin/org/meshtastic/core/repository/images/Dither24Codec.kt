@@ -102,7 +102,10 @@ object Dither24Codec {
                 }
                 val grid = grids[gridIndex]
                 val cell = cells[cellIndex]
-                require(grid % cell == 0) { "Vector cell size does not divide the grid" }
+                val shortSide = grid * 3 / 4
+                require(grid % cell == 0 && shortSide % cell == 0) {
+                    "Vector cell size must divide both image dimensions"
+                }
                 PacketHeader(
                     mode = Mode.VECTOR,
                     portrait = portrait,
