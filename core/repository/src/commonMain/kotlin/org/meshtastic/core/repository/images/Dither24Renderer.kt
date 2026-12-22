@@ -237,8 +237,8 @@ object Dither24Renderer {
                     }
                 }
                 val index = y * width + x
-                outBlue[index] = if (sumWeight == 0.0) 0 else sumBlue / sumWeight
-                outRed[index] = if (sumWeight == 0.0) 0 else sumRed / sumWeight
+                outBlue[index] = if (sumWeight == 0.0) 0.0 else sumBlue / sumWeight
+                outRed[index] = if (sumWeight == 0.0) 0.0 else sumRed / sumWeight
             }
         }
         return outBlue to outRed
