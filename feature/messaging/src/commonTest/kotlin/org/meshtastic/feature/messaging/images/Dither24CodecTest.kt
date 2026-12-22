@@ -20,6 +20,16 @@ class Dither24CodecTest {
     }
 
     @Test
+    fun matchesJavaScriptHalfUpRasterDimensionRounding() {
+        val transfer = Dither24Codec.validateCompleteTransfer(
+            (0 until 5).map { rasterPacket(index = it, quality = 6) },
+        )
+
+        assertEquals(56, transfer.width)
+        assertEquals(44, transfer.height)
+    }
+
+    @Test
     fun validatesCompletePortraitRasterTransfer() {
         val transfer = Dither24Codec.validateCompleteTransfer(
             (0 until 5).map { rasterPacket(index = it, portrait = true, quality = 0) },
@@ -50,6 +60,21 @@ class Dither24CodecTest {
         assertEquals(72, transfer.width)
         assertEquals(96, transfer.height)
         assertEquals(16, transfer.cellSize)
+    }
+
+    @Test
+    fun rejectsInconsistentRepeatedVectorToneValues() {
+        assertFailsWith<IllegalArgumentException> {
+            Dither24Codec.validateCompleteTransfer(
+                (0 until 5).map { index ->
+                    vectorPacket(
+                        index = index,
+                        toneValues = if (index == 4) byteArrayOf(40, 90, 151, 220)
+                        else byteArrayOf(40, 90, 150, 220),
+                    )
+                },
+            )
+        }
     }
 
     @Test
@@ -149,14 +174,12 @@ class Dither24CodecTest {
         portrait: Boolean = false,
         gridIndex: Int = 3,
         cellIndex: Int = 1,
+        toneValues: ByteArray = byteArrayOf(40, 90, 150, 220),
     ): ByteArray = byteArrayOf(
         (0x20 or (if (portrait) 0x10 else 0) or index).toByte(),
         0x50,
         ((gridIndex shl 2) or cellIndex).toByte(),
-        40,
-        90,
-        150,
-        220,
+        *toneValues,
         0x55,
     )
 }
