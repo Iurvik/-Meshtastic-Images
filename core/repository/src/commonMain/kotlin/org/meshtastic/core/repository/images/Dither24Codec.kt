@@ -31,6 +31,7 @@ object Dither24Codec {
         val width: Int,
         val height: Int,
         val cellSize: Int?,
+        val toneValues: List<Int>?,
     )
 
     /**
@@ -44,6 +45,7 @@ object Dither24Codec {
         val width: Int,
         val height: Int,
         val cellSize: Int?,
+        val toneValues: List<Int>?,
         val packetHeaders: List<PacketHeader>,
     )
 
@@ -73,7 +75,8 @@ object Dither24Codec {
                     "Invalid Dither24 raster quality index"
                 }
                 val longSide = 32 + 4 * parameter
-                // JavaScript Math.round() rounds positive half-values upward; keep wire dimensions identical.\n                val shortSide = 4 * kotlin.math.floor(longSide * 0.75 / 4.0 + 0.5).toInt()
+                // JavaScript Math.round() rounds positive half-values upward; keep wire dimensions identical.
+                val shortSide = 4 * kotlin.math.floor(longSide * 0.75 / 4.0 + 0.5).toInt()
                 require(packet.size > HEADER_SIZE) { "Raster packet has no encoded body" }
                 PacketHeader(
                     mode = Mode.RASTER,
@@ -85,6 +88,7 @@ object Dither24Codec {
                     width = if (portrait) shortSide else longSide,
                     height = if (portrait) longSide else shortSide,
                     cellSize = null,
+                    toneValues = null,
                 )
             }
             MODE_VECTOR -> {
@@ -109,6 +113,8 @@ object Dither24Codec {
                     width = if (portrait) grid * 3 / 4 else grid,
                     height = if (portrait) grid else grid * 3 / 4,
                     cellSize = cell,
+                    toneValues = packet.copyOfRange(HEADER_SIZE, HEADER_SIZE + 4)
+                        .map { it.toInt() and 0xFF },
                 )
             }
             else -> throw IllegalArgumentException("Unsupported Dither24 mode")
@@ -138,7 +144,8 @@ object Dither24Codec {
                     header.parameter == first.parameter &&
                     header.width == first.width &&
                     header.height == first.height &&
-                    header.cellSize == first.cellSize &&\n                    header.toneValues == first.toneValues,
+                    header.cellSize == first.cellSize &&
+                    header.toneValues == first.toneValues,
             ) {
                 "Inconsistent Dither24 packet metadata"
             }
@@ -159,6 +166,7 @@ object Dither24Codec {
             width = first.width,
             height = first.height,
             cellSize = first.cellSize,
+            toneValues = first.toneValues,
             packetHeaders = headers,
         )
     }
