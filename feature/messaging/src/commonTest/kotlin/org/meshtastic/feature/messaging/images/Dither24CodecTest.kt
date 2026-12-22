@@ -174,7 +174,7 @@ class Dither24CodecTest {
         portrait: Boolean = false,
         gridIndex: Int = 3,
         cellIndex: Int = 1,
-        toneValues: ByteArray = byteArrayOf(40, 90, 150, 220),
+        toneValues: ByteArray = byteArrayOf(40.toByte(), 90.toByte(), 150.toByte(), 220.toByte()),
     ): ByteArray = byteArrayOf(
         (0x20 or (if (portrait) 0x10 else 0) or index).toByte(),
         0x50,
