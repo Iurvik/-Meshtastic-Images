@@ -168,7 +168,6 @@ object Dither24Decoder {
         contexts: Array<IntArray>,
     ): IntArray {
         val values = IntArray(width * height)
-        val half = modulus / 2
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val i = y * width + x
@@ -181,7 +180,6 @@ object Dither24Decoder {
                 values[i] = ((prediction + residual) % modulus + modulus) % modulus
                 // Keep this local explicit check: it also protects later color conversion.
                 require(values[i] in 0 until modulus)
-                if (half < 0) error("Unreachable")
             }
         }
         return values
@@ -209,7 +207,7 @@ object Dither24Decoder {
 
     private fun ceilLog2(value: Int): Int {
         require(value > 1)
-        return 32 - Integer.numberOfLeadingZeros(value - 1)
+        return 32 - (value - 1).countLeadingZeroBits()
     }
 
     private fun models(): IntArray = IntArray(32) { 1024 }
