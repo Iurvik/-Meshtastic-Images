@@ -37,7 +37,7 @@ object Dither24Renderer {
 
         val blue = image.chromaBlue.copyOf()
         val red = image.chromaRed.copyOf()
-        val y = IntArray(image.luminance.size) { image.luminance[it] * 17 }
+        val y = FloatArray(image.luminance.size) { image.luminance[it] * 17f }
         val chroma = guidedUpsample(
             blue = DoubleArray(blue.size) { (blue[it] - 7) * 80.0 / 7.0 },
             red = DoubleArray(red.size) { (red[it] - 7) * 80.0 / 7.0 },
@@ -49,7 +49,7 @@ object Dither24Renderer {
             luma = y,
             referenceLuma = null,
         )
-        return toRgba(image.width, image.height, y, chroma.first, chroma.second, saturation)
+        return restoreRaster(toRgba(image.width, image.height, y, chroma.first, chroma.second, saturation))
     }
 
     fun renderVector(image: Dither24Decoder.VectorImage, saturation: Double = 1.0): RgbaImage {
@@ -64,19 +64,28 @@ object Dither24Renderer {
         require(image.chromaBlue.size == blockWidth * blockHeight)
         require(image.chromaRed.size == blockWidth * blockHeight)
 
-                val referenceLuma = IntArray(blockWidth * blockHeight)
+                val referenceLuma = FloatArray(blockWidth * blockHeight)
         for (by in 0 until blockHeight) {
             for (bx in 0 until blockWidth) {
                 val counts = IntArray(4)
                 for (dy in 0 until blockSize) {
                     for (dx in 0 until blockSize) {
-                        counts[baseLuma[(by * blockSize + dy) * width + bx * blockSize + dx].second]++
+                        val luma = baseLuma[(by * blockSize + dy) * width + bx * blockSize + dx].first
+                        var nearest = 0
+                        var nearestDistance = Double.POSITIVE_INFINITY
+                        for (tone in 0..3) {
+                            val distance = abs(luma - image.toneValues[tone]).toDouble()
+                            if (distance < nearestDistance) {
+                                nearest = tone
+                                nearestDistance = distance
+                            }
+                        }
+                        counts[nearest]++
                     }
                 }
                 var dominant = 0
                 for (tone in 1..3) if (counts[tone] > counts[dominant]) dominant = tone
-                val index = by * blockWidth + bx
-                                referenceLuma[index] = image.toneValues[dominant]
+                referenceLuma[by * blockWidth + bx] = image.toneValues[dominant].toFloat()
             }
         }
 
@@ -90,13 +99,13 @@ object Dither24Renderer {
             blockSize = blockSize,
             width = width,
             height = height,
-            luma = IntArray(baseLuma.size) { baseLuma[it].first },
+            luma = FloatArray(baseLuma.size) { baseLuma[it].first.toFloat() },
             referenceLuma = referenceLuma,
         )
         return toRgba(
             width,
             height,
-            IntArray(baseLuma.size) { baseLuma[it].first },
+            FloatArray(baseLuma.size) { baseLuma[it].first.toFloat() },
             chroma.first,
             chroma.second,
             saturation,
@@ -197,13 +206,13 @@ object Dither24Renderer {
         blockSize: Int,
         width: Int,
         height: Int,
-        luma: IntArray,
-        referenceLuma: IntArray?,
+        luma: FloatArray,
+        referenceLuma: FloatArray?,
     ): Pair<DoubleArray, DoubleArray> {
-        val meanLuma = referenceLuma ?: IntArray(blockWidth * blockHeight) { index ->
+        val meanLuma = referenceLuma ?: FloatArray(blockWidth * blockHeight) { index ->
             val bx = index % blockWidth
             val by = index / blockWidth
-            var sum = 0
+            var sum = 0f
             for (dy in 0 until blockSize) {
                 for (dx in 0 until blockSize) sum += luma[(by * blockSize + dy) * width + bx * blockSize + dx]
             }
@@ -247,7 +256,7 @@ object Dither24Renderer {
     private fun toRgba(
         width: Int,
         height: Int,
-        luma: IntArray,
+        luma: FloatArray,
         blue: DoubleArray,
         red: DoubleArray,
         saturation: Double,
@@ -270,6 +279,75 @@ object Dither24Renderer {
             pixels[offset + 3] = 0xFF.toByte()
         }
         return RgbaImage(width, height, pixels)
+    }
+
+    /**
+     * Reference raster presentation scales the colorized source 8x, blurs it by 2.8 px,
+     * then adds 0.8x detail relative to a 2 px blur.
+     */
+    private fun restoreRaster(source: RgbaImage): RgbaImage {
+        val scale = 8
+        val width = source.width * scale
+        val height = source.height * scale
+        val channels = Array(3) { channel ->
+            FloatArray(width * height) { index ->
+                val x = index % width
+                val y = index / width
+                val sourceX = ((x + 0.5) / scale - 0.5).coerceIn(0.0, (source.width - 1).toDouble())
+                val sourceY = ((y + 0.5) / scale - 0.5).coerceIn(0.0, (source.height - 1).toDouble())
+                val x0 = floor(sourceX).toInt()
+                val y0 = floor(sourceY).toInt()
+                val x1 = min(source.width - 1, x0 + 1)
+                val y1 = min(source.height - 1, y0 + 1)
+                val fx = sourceX - x0
+                val fy = sourceY - y0
+                fun sample(sx: Int, sy: Int): Double =
+                    (source.pixels[(sy * source.width + sx) * 4 + channel].toInt() and 0xFF).toDouble()
+                val top = sample(x0, y0) * (1.0 - fx) + sample(x1, y0) * fx
+                val bottom = sample(x0, y1) * (1.0 - fx) + sample(x1, y1) * fx
+                (top * (1.0 - fy) + bottom * fy).toFloat()
+            }
+        }
+        val pixels = ByteArray(width * height * 4)
+        for (channel in 0..2) {
+            val soft = gaussianBlur(channels[channel], width, height, 2.8)
+            val detail = gaussianBlur(channels[channel], width, height, 2.0)
+            for (index in channels[channel].indices) {
+                pixels[index * 4 + channel] =
+                    clampByte((soft[index] + 0.8 * (soft[index] - detail[index])).toDouble()).toByte()
+            }
+        }
+        for (index in 0 until width * height) pixels[index * 4 + 3] = 0xFF.toByte()
+        return RgbaImage(width, height, pixels)
+    }
+
+    private fun gaussianBlur(input: FloatArray, width: Int, height: Int, sigma: Double): FloatArray {
+        val radius = (sigma * 3.0).toInt()
+        val kernel = DoubleArray(radius * 2 + 1) { index ->
+            val x = (index - radius).toDouble()
+            exp(-(x * x) / (2.0 * sigma * sigma))
+        }
+        val total = kernel.sum()
+        for (index in kernel.indices) kernel[index] /= total
+        val horizontal = FloatArray(input.size)
+        val output = FloatArray(input.size)
+        for (y in 0 until height) for (x in 0 until width) {
+            var sum = 0.0
+            for (offset in -radius..radius) {
+                val sampleX = (x + offset).coerceIn(0, width - 1)
+                sum += input[y * width + sampleX] * kernel[offset + radius]
+            }
+            horizontal[y * width + x] = sum.toFloat()
+        }
+        for (y in 0 until height) for (x in 0 until width) {
+            var sum = 0.0
+            for (offset in -radius..radius) {
+                val sampleY = (y + offset).coerceIn(0, height - 1)
+                sum += horizontal[sampleY * width + x] * kernel[offset + radius]
+            }
+            output[y * width + x] = sum.toFloat()
+        }
+        return output
     }
 
     private fun clampByte(value: Double): Int = value.coerceIn(0.0, 255.0).roundToInt()
