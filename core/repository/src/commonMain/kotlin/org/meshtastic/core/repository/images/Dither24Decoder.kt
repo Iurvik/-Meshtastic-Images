@@ -60,7 +60,7 @@ object Dither24Decoder {
 
     fun decodeRaster(packets: List<ByteArray>): RasterImage {
         val transfer = validateSubset(packets, Dither24Codec.Mode.RASTER)
-        val first = transfer.first()
+        val first = transfer.first().second
         val width = first.width
         val height = first.height
         val blockWidth = width / 4
