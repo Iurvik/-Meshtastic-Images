@@ -283,7 +283,7 @@ object Dither24Renderer {
 
     /**
      * Reference raster presentation scales the colorized source 8x, blurs it by 2.8 px,
-     * then adds 0.8x detail relative to a 2 px blur.
+     * then sharpens against a separately 16 px blurred copy of the upscaled image.
      */
     private fun restoreRaster(source: RgbaImage): RgbaImage {
         val scale = 8
@@ -311,10 +311,10 @@ object Dither24Renderer {
         val pixels = ByteArray(width * height * 4)
         for (channel in 0..2) {
             val soft = gaussianBlur(channels[channel], width, height, 2.8)
-            val detail = gaussianBlur(channels[channel], width, height, 2.0)
+            val broadBlur = gaussianBlur(channels[channel], width, height, 16.0)
             for (index in channels[channel].indices) {
                 pixels[index * 4 + channel] =
-                    clampByte((soft[index] + 0.8 * (soft[index] - detail[index])).toDouble()).toByte()
+                    clampByte((soft[index] + 0.8 * (soft[index] - broadBlur[index])).toDouble()).toByte()
             }
         }
         for (index in 0 until width * height) pixels[index * 4 + 3] = 0xFF.toByte()
