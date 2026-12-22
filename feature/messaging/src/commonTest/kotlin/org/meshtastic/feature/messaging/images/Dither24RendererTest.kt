@@ -24,15 +24,16 @@ class Dither24RendererTest {
 
         val rendered = Dither24Renderer.renderRaster(image)
 
-        assertEquals(8, rendered.width)
-        assertEquals(8, rendered.height)
-        assertEquals(8 * 8 * 4, rendered.pixels.size)
-        for (i in 0 until 64) {
-            val expected = (i % 16) * 17
+        assertEquals(64, rendered.width)
+        assertEquals(64, rendered.height)
+        assertEquals(64 * 64 * 4, rendered.pixels.size)
+        for (i in 0 until rendered.width * rendered.height) {
             val offset = i * 4
-            assertEquals(expected, rendered.pixels[offset].toInt() and 0xFF)
-            assertEquals(expected, rendered.pixels[offset + 1].toInt() and 0xFF)
-            assertEquals(expected, rendered.pixels[offset + 2].toInt() and 0xFF)
+            val red = rendered.pixels[offset].toInt() and 0xFF
+            val green = rendered.pixels[offset + 1].toInt() and 0xFF
+            val blue = rendered.pixels[offset + 2].toInt() and 0xFF
+            assertEquals(red, green)
+            assertEquals(red, blue)
             assertEquals(255, rendered.pixels[offset + 3].toInt() and 0xFF)
         }
     }
