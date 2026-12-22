@@ -54,11 +54,11 @@ class Dither24CodecTest {
     @Test
     fun validatesPortraitVectorDimensions() {
         val transfer = Dither24Codec.validateCompleteTransfer(
-            (0 until 5).map { vectorPacket(index = it, portrait = true, gridIndex = 2, cellIndex = 2) },
+            (0 until 5).map { vectorPacket(index = it, portrait = true, gridIndex = 3, cellIndex = 2) },
         )
 
-        assertEquals(72, transfer.width)
-        assertEquals(96, transfer.height)
+        assertEquals(96, transfer.width)
+        assertEquals(128, transfer.height)
         assertEquals(16, transfer.cellSize)
     }
 
