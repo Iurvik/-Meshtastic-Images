@@ -138,7 +138,7 @@ object Dither24Codec {
                     header.parameter == first.parameter &&
                     header.width == first.width &&
                     header.height == first.height &&
-                    header.cellSize == first.cellSize,
+                    header.cellSize == first.cellSize &&\n                    header.toneValues == first.toneValues,
             ) {
                 "Inconsistent Dither24 packet metadata"
             }
