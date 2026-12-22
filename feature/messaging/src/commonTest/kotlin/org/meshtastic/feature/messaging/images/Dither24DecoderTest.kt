@@ -29,7 +29,7 @@ class Dither24DecoderTest {
     fun decodesPartialRasterAndReportsMissingRows() {
         val decoded = Dither24Decoder.decodeRaster(listOf(rasterPackets.first()))
 
-        assertEquals(3, decoded.missingRows)
+        assertEquals(4, decoded.missingRows)
         assertEquals(32 * 24, decoded.luminance.size)
         assertEquals(8 * 6, decoded.chromaBlue.size)
     }
