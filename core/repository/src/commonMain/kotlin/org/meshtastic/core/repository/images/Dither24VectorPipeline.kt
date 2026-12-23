@@ -110,14 +110,15 @@ object Dither24VectorPipeline {
         actualThresholds.forEachIndexed { layer, threshold ->
             val binary = ByteArray(enhanced.size) { if (enhanced[it] < threshold) 1 else 0 }
             trace(binary, workingWidth, workingHeight).forEach { raw ->
-                val simplified = simplifyClosed(raw, contourTolerance)
-                    .map { point ->
+                val simplified = shrinkLoop(
+                    simplifyClosed(raw, contourTolerance).map { point ->
                         Dither24Decoder.Point(
                             (point.x * scale).roundToInt().coerceIn(0, gridWidth - 1),
                             (point.y * scale).roundToInt().coerceIn(0, gridHeight - 1),
                         )
-                    }
-                    .distinctConsecutive()
+                    }.distinctConsecutive(),
+                    contourTolerance,
+                )
                 if (simplified.size >= 3 && polygonArea(simplified) >= 3.0 * contourTolerance * contourTolerance) {
                     val area = signedArea(simplified)
                     val perimeter = perimeter(simplified)
@@ -466,6 +467,21 @@ object Dither24VectorPipeline {
             if (points.size >= 4) loops += points
         }
         return loops
+    }
+
+    private fun shrinkLoop(
+        points: List<Dither24Decoder.Point>,
+        initialTolerance: Double,
+    ): List<Dither24Decoder.Point> {
+        var tolerance = initialTolerance
+        var simplified = points
+        while (simplified.size > 90 && tolerance < 256.0) {
+            tolerance *= 1.5
+            simplified = simplifyClosed(points, tolerance).distinctConsecutive()
+        }
+        if (simplified.size <= 90) return simplified
+        val stride = simplified.size.toDouble() / 90.0
+        return List(90) { index -> simplified[(index * stride).toInt()] }.distinctConsecutive()
     }
 
     private fun simplifyClosed(points: List<Dither24Decoder.Point>, tolerance: Double): List<Dither24Decoder.Point> {
