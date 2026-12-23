@@ -392,4 +392,31 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(0, dao.claimRecoveryRound(123L, 458L, 1, 1, 24L))
     }
 
+    @Test
+    fun incomingRecoveryClaimCanBeReleasedOnlyWhenRoundAndMaskStillMatch() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 3, encodedSize = 9,
+                imageCrc32 = 789L, isOutgoing = false, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+
+        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b011, 20L))
+        assertEquals(0, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b001, 0, 21L))
+        assertEquals(1, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b011, 0, 22L))
+        assertEquals(0, dao.getTransfer(123L, 456L)?.recoveryRound)
+        assertEquals(0, dao.getTransfer(123L, 456L)?.requestedMask)
+
+        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b101, 23L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 2, 0b010, 24L))
+        assertEquals(0, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b101, 0, 25L))
+        assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
+        assertEquals(0b010, dao.getTransfer(123L, 456L)?.requestedMask)
+    }
+
+
 }
