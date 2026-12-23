@@ -9,6 +9,9 @@
 package org.meshtastic.core.data.manager
 
 import co.touchlab.kermit.Logger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import okio.ByteString.Companion.toByteString
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.SingleIn
@@ -16,19 +19,33 @@ import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.model.ContactKey
+import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.repository.ImageTransferPacketHandler
+import org.meshtastic.core.repository.NodeManager
+import org.meshtastic.core.repository.RadioInterfaceService
 import org.meshtastic.core.repository.images.ImageTransferProtocol
+import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
+import org.meshtastic.proto.PortNum
+import org.meshtastic.sdk.QueueReceipt
+import kotlin.random.Random
 
 /** Persists validated incoming image fragments without involving the text-message repository. */
 @SingleIn(AppScope::class)
 @ContributesBinding(AppScope::class)
 class ImageTransferPacketHandlerImpl(
     private val databaseProvider: DatabaseProvider,
+    private val radioInterfaceService: RadioInterfaceService,
+    private val nodeManager: NodeManager,
 ) : ImageTransferPacketHandler {
 
     override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
         val payload = packet.decoded?.payload?.toByteArray() ?: return
+        if (payload.isRecoveryRequestEnvelope()) {
+            handleRecoveryRequest(packet, payload)
+            return
+        }
         if (!payload.isImageFragmentEnvelope()) return
 
         val fragment = try {
@@ -84,6 +101,109 @@ class ImageTransferPacketHandlerImpl(
         }
     }
 
+    /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
+    private suspend fun handleRecoveryRequest(packet: MeshPacket, payload: ByteArray) {
+        val request = try {
+            ImageTransferProtocol.decodeRecoveryRequest(payload)
+        } catch (exception: IllegalArgumentException) {
+            Logger.w(exception) { "Dropping malformed image recovery request from ${packet.from}" }
+            return
+        }
+        val nodeNum = nodeManager.myNodeNum.value ?: return
+        val senderNode = nodeNum.toLong() and UINT32_MAX
+        if (request.targetSenderNode != senderNode) return
+
+        val transfer = databaseProvider.withReadDb { db ->
+            db.imageTransferDao().getTransfer(senderNode, request.imageId)
+        } ?: return
+        if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+            transfer.imageCrc32 != request.imageCrc32 || transfer.fragmentCount != request.fragmentCount
+        ) return
+
+        val indices = imageRecoveryFragmentIndices(request.missingMask, request.fragmentCount)
+        val fragments = databaseProvider.withReadDb { db ->
+            indices.mapNotNull { index -> db.imageTransferDao().getFragment(senderNode, request.imageId, index) }
+        }
+        if (fragments.size != indices.size) return
+
+        val claimed = databaseProvider.withDb { db ->
+            db.imageTransferDao().claimRecoveryRound(
+                senderNode = senderNode,
+                imageId = request.imageId,
+                round = request.round,
+                requestedMask = request.missingMask,
+                updatedAt = nowMillis,
+            )
+        } ?: 0
+        if (claimed == 0) return
+
+        val session = radioInterfaceService.activeSession.value ?: return
+        if (!radioInterfaceService.isSessionActive(session)) return
+        val client = radioInterfaceService.clientForSession(session) ?: return
+        val channel = try {
+            ContactKey(transfer.contactKey).channel
+        } catch (exception: IllegalArgumentException) {
+            Logger.w(exception) { "Cannot resolve channel for image recovery ${request.imageId}" }
+            return
+        }
+        val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+            ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+
+        fragments.forEachIndexed { index, fragment ->
+            if (!radioInterfaceService.isSessionActive(session)) return
+            val encoded = try {
+                ImageTransferProtocol.encodeImageFragment(
+                    ImageTransferProtocol.ImageFragmentPacket(
+                        imageId = transfer.imageId,
+                        fragmentIndex = fragment.fragmentIndex,
+                        fragmentCount = transfer.fragmentCount,
+                        encodedSize = transfer.encodedSize,
+                        imageCrc32 = transfer.imageCrc32,
+                        fragmentData = fragment.fragmentData,
+                    ),
+                )
+            } catch (exception: IllegalArgumentException) {
+                Logger.e(exception) { "Stored recovery fragment is invalid" }
+                return
+            }
+            val data = Data.Builder().also {
+                it.portnum = PortNum.PRIVATE_APP
+                it.payload = encoded.toByteString()
+            }.build()
+            val outgoing = MeshPacket.Builder().also {
+                it.from = nodeNum
+                it.to = NodeAddress.NODENUM_BROADCAST
+                it.channel = channel
+                it.id = client.nextPacketId().raw
+                it.want_ack = false
+                it.hop_limit = hopLimit
+                it.decoded = data
+            }.build()
+            val handle = radioInterfaceService.sendPaced(session, outgoing) ?: return
+            try {
+                if (!handle.awaitAdmission()) return
+                if (!handle.awaitDispatch()) return
+                // Queue receipts are local transport information, never remote delivery acknowledgements.
+                handle.awaitQueueReceipt()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                Logger.w(exception) { "Recovery fragment dispatch failed" }
+                return
+            }
+            if (index < fragments.lastIndex) {
+                delay(Random.nextLong(MIN_PACKET_INTERVAL_MILLIS, MAX_PACKET_INTERVAL_MILLIS + 1))
+            }
+        }
+    }
+
+    private fun ByteArray.isRecoveryRequestEnvelope(): Boolean =
+        size >= 4 &&
+            (this[0].toInt() and 0xFF) == MAGIC_0 &&
+            (this[1].toInt() and 0xFF) == MAGIC_1 &&
+            (this[2].toInt() and 0xFF) == ImageTransferProtocol.VERSION &&
+            (this[3].toInt() and 0xFF) == ImageTransferProtocol.RECOVERY_REQUEST_TYPE
+
     private fun ByteArray.isImageFragmentEnvelope(): Boolean =
         size >= 4 &&
             (this[0].toInt() and 0xFF) == MAGIC_0 &&
@@ -95,5 +215,8 @@ class ImageTransferPacketHandlerImpl(
         const val MAGIC_0 = 0x4D
         const val MAGIC_1 = 0x49
         const val UINT32_MAX = 0xFFFF_FFFFL
+        const val DEFAULT_HOP_LIMIT = 3
+        const val MIN_PACKET_INTERVAL_MILLIS = 5_000L
+        const val MAX_PACKET_INTERVAL_MILLIS = 15_000L
     }
 }
