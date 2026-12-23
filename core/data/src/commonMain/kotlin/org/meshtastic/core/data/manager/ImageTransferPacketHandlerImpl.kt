@@ -150,7 +150,7 @@ class ImageTransferPacketHandlerImpl(
             val observedMask = observedRecoveryRequests.value[observationKey]
                 ?.takeIf { nowMillis - it.observedAt <= RECOVERY_OBSERVATION_RETENTION_MILLIS }
                 ?.missingMask ?: 0
-            val missingMask = remainingRecoveryMask(locallyMissingMask, observedMask)
+            val missingMask = remainingRecoveryMask(locallyMissingMask, observedMask, current.fragmentCount)
             // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.
             if (missingMask == 0) return@handledLaunch
 
@@ -385,4 +385,13 @@ internal fun imageMissingFragmentMask(fragmentCount: Int, receivedIndices: List<
     require(receivedIndices.all { it in 0 until fragmentCount })
     val receivedMask = receivedIndices.distinct().fold(0) { mask, index -> mask or (1 shl index) }
     return ((1 shl fragmentCount) - 1) and receivedMask.inv()
+}
+
+/** Removes fragments already requested by another receiver in the same recovery round. */
+internal fun remainingRecoveryMask(localMissingMask: Int, observedMask: Int, fragmentCount: Int): Int {
+    require(fragmentCount in 1..ImageTransferProtocol.MAX_FRAGMENT_COUNT)
+    val allowedMask = (1 shl fragmentCount) - 1
+    require(localMissingMask >= 0 && localMissingMask and allowedMask.inv() == 0)
+    require(observedMask >= 0 && observedMask and allowedMask.inv() == 0)
+    return localMissingMask and observedMask.inv()
 }
