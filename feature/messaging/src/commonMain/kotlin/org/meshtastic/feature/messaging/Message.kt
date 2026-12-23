@@ -586,10 +586,20 @@ fun MessageScreen(
                         textFieldState = messageInputState,
                         mentionCandidates = mentionCandidates,
                         onPickImage = { openImagePicker("image/*") },
+                        hasImageToSend = preparedImage != null,
                         onSendMessage = {
-                            val messageText = messageInputState.text.toString().trim { it.isWhitespace() }
-                            if (messageText.isNotEmpty()) {
-                                onEvent(MessageScreenEvent.SendMessage(messageText, replyingToPacketId))
+                            val image = preparedImage
+                            if (image != null) {
+                                viewModel.sendImage(contactKey, image.packets) { imageId ->
+                                    preparedImage = null
+                                    selectedImageUri = null
+                                    showToast("Зображення додано до черги (#$imageId)")
+                                }
+                            } else {
+                                val messageText = messageInputState.text.toString().trim { it.isWhitespace() }
+                                if (messageText.isNotEmpty()) {
+                                    onEvent(MessageScreenEvent.SendMessage(messageText, replyingToPacketId))
+                                }
                             }
                         },
                     )
@@ -950,6 +960,7 @@ internal fun MessageInput(
     modifier: Modifier = Modifier,
     maxByteSize: Int = MESSAGE_CHARACTER_LIMIT_BYTES,
     onPickImage: () -> Unit = {},
+    hasImageToSend: Boolean = false,
     onSendMessage: () -> Unit,
 ) {
     val currentTextRaw = textFieldState.text.toString()
@@ -968,7 +979,7 @@ internal fun MessageInput(
         }
 
     val isOverLimit = currentByteLength > maxByteSize
-    val canSend = !isOverLimit && currentText.isNotEmpty() && isEnabled
+    val canSend = isEnabled && (hasImageToSend || (!isOverLimit && currentText.isNotEmpty()))
 
     // One transformation for the field's whole life: a new instance replaces the transformed state and restarts the
     // IME session, so the latest candidates are read through this holder instead.
