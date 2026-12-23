@@ -186,4 +186,85 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(200L, dao.getTransfer(123L, 456L)?.updatedAt)
     }
 
+
+    @Test
+    fun outgoingQueueQueriesReturnOnlyPendingFragmentsInOrder() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val outgoing = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = true,
+            contactKey = "0!123",
+            createdAt = 10L,
+            updatedAt = 10L,
+            lastFragmentAt = 10L,
+        )
+        val incoming = outgoing.copy(imageId = 457L, isOutgoing = false)
+        val completed = outgoing.copy(imageId = 458L, state = ImageTransferEntity.STATE_COMPLETE)
+        dao.insertTransfer(outgoing)
+        dao.insertTransfer(incoming)
+        dao.insertTransfer(completed)
+        dao.insertFragmentIgnore(
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = 1,
+                fragmentData = byteArrayOf(4), status = ImageTransferFragmentEntity.STATUS_PENDING, updatedAt = 10L,
+            ),
+        )
+        dao.insertFragmentIgnore(
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = 0,
+                fragmentData = byteArrayOf(3), status = ImageTransferFragmentEntity.STATUS_PENDING, updatedAt = 10L,
+            ),
+        )
+        dao.insertFragmentIgnore(
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = 2,
+                fragmentData = byteArrayOf(2), status = ImageTransferFragmentEntity.STATUS_DISPATCHED, updatedAt = 10L,
+            ),
+        )
+
+        assertEquals(listOf(456L), dao.getOutgoingTransfersInProgress().map { it.imageId })
+        assertEquals(
+            listOf(0, 1),
+            dao.getPendingOutgoingFragments(123L, 456L).map { it.fragmentIndex },
+        )
+    }
+
+    @Test
+    fun queueReceiptAndStatusUpdatesDoNotIncrementDispatchAttempts() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L, imageId = 456L, fragmentCount = 1, encodedSize = 1,
+            imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+            createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+        )
+        val fragment = ImageTransferFragmentEntity(
+            senderNode = 123L, imageId = 456L, fragmentIndex = 0,
+            fragmentData = byteArrayOf(1), status = ImageTransferFragmentEntity.STATUS_PENDING, updatedAt = 10L,
+        )
+        dao.insertTransfer(transfer)
+        dao.insertFragmentIgnore(fragment)
+
+        dao.recordFragmentDispatch(
+            senderNode = 123L, imageId = 456L, fragmentIndex = 0,
+            status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+            dispatchedAt = 20L, queueReceipt = null, updatedAt = 20L,
+        )
+        dao.recordFragmentQueueReceipt(123L, 456L, 0, "CONFIRMED", 21L)
+        dao.setFragmentStatus(123L, 456L, 0, ImageTransferFragmentEntity.STATUS_DISPATCHED, 22L)
+
+        val saved = requireNotNull(dao.getFragment(123L, 456L, 0))
+        assertEquals(1, saved.attemptCount)
+        assertEquals("CONFIRMED", saved.queueReceipt)
+        assertEquals(ImageTransferFragmentEntity.STATUS_DISPATCHED, saved.status)
+        assertEquals(22L, saved.updatedAt)
+    }
+
 }
