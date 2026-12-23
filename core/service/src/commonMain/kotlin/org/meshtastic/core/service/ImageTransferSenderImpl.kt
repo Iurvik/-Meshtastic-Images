@@ -83,7 +83,13 @@ class ImageTransferSenderImpl(
     private suspend fun drainSession(session: RadioSessionContext) {
         while (radioInterfaceService.isSessionActive(session)) {
             val client = radioInterfaceService.clientForSession(session) ?: return
-            val nodeNum = nodeManager.myNodeNum.value ?: return
+            val nodeNum = nodeManager.myNodeNum.value
+            if (nodeNum == null) {
+                // A session is admitted before its handshake has necessarily published MyNodeInfo.
+                // Keep this session's sender alive so persisted transfers resume as soon as identity is ready.
+                delay(IDLE_POLL_MILLIS)
+                continue
+            }
             val localSender = nodeNum.toLong() and UINT32_MAX
             val snapshot = databaseProvider.withReadDb { db ->
                 db.imageTransferDao().getAllTransfersSnapshot()
