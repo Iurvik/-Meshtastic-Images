@@ -367,6 +367,40 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun interruptedRecoveryBatchReleasesOnlyUnsentBitsForRetryInSameRound() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 4, encodedSize = 12,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+        dao.insertFragmentsIgnore((0 until 4).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            )
+        })
+
+        assertEquals(0b1111, dao.claimRecoveryFragments(123L, 456L, 1, 0b1111, 20L))
+        // Fragment zero was dispatched; the remaining three were interrupted before dispatch.
+        assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 1, 0b1110, 21L))
+        assertEquals(0b0001, dao.getTransfer(123L, 456L)?.requestedMask)
+        assertEquals(0b1110, dao.claimRecoveryFragments(123L, 456L, 1, 0b1111, 22L))
+        assertEquals(0b1111, dao.getTransfer(123L, 456L)?.requestedMask)
+
+        // A stale cleanup from round one must not clear any bits claimed in round two.
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 2, 0b0010, 23L).let { 0 })
+        assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 1, 0b1111, 24L))
+        assertEquals(0b0010, dao.getTransfer(123L, 456L)?.requestedMask)
+        assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
+    }
+
+    @Test
     fun recoveryRoundCanBeClaimedOnlyOnceAndOnlyForOutgoingActiveTransfer() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
