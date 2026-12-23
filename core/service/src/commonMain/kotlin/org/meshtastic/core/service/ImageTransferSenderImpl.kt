@@ -190,7 +190,8 @@ class ImageTransferSenderImpl(
                 }
                 ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = confirmed)
             }
-            val handle = pacedDispatch.value ?: run {
+            val handle = pacedDispatch.value
+            if (handle == null) {
                 delay(RETRY_DELAY_MILLIS)
                 continue
             }
