@@ -14,6 +14,8 @@ import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.SingleIn
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -222,28 +224,41 @@ class ImageTransferPacketHandlerImpl(
                 it.hop_limit = hopLimit
                 it.decoded = data
             }.build()
-            val paced = imageTransferPacketPacer.withPacedDispatch {
-                val handle = radioInterfaceService.sendPaced(session, packet)
-                    ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
-                        value = null, admitted = false, dispatched = false,
-                    )
-                if (!handle.awaitAdmission()) {
-                    return@withPacedDispatch ImageTransferPacedDispatch(
-                        value = handle, admitted = false, dispatched = false,
-                    )
+            var dispatchStarted = false
+            val paced = try {
+                imageTransferPacketPacer.withPacedDispatch {
+                    val handle = radioInterfaceService.sendPaced(session, packet)
+                        ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                            value = null, admitted = false, dispatched = false,
+                        )
+                    if (!handle.awaitAdmission()) {
+                        return@withPacedDispatch ImageTransferPacedDispatch(
+                            value = handle, admitted = false, dispatched = false,
+                        )
+                    }
+                    dispatchStarted = true
+                    val dispatched = try {
+                        handle.awaitDispatch()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (exception: Exception) {
+                        Logger.w(exception) { "Image recovery request dispatch outcome is ambiguous" }
+                        true
+                    }
+                    ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
                 }
-                val dispatched = try {
-                    handle.awaitDispatch()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (exception: Exception) {
-                    Logger.w(exception) { "Image recovery request dispatch outcome is ambiguous" }
-                    true
+            } catch (cancelled: CancellationException) {
+                // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
+                if (!dispatchStarted) {
+                    releaseIncomingRecoveryClaim(senderNode, imageId, round, missingMask)
                 }
-                ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+                throw cancelled
             }
-            val handle = paced.value ?: return@handledLaunch
-            if (!paced.admitted || !paced.dispatched) return@handledLaunch
+            val handle = paced.value
+            if (!paced.admitted || !paced.dispatched || handle == null) {
+                releaseIncomingRecoveryClaim(senderNode, imageId, round, missingMask)
+                return@handledLaunch
+            }
             try {
                 // A queue receipt is local transport evidence, not confirmation that the sender received the request.
                 handle.awaitQueueReceipt()
@@ -372,6 +387,29 @@ class ImageTransferPacketHandlerImpl(
                 throw cancelled
             } catch (exception: Exception) {
                 Logger.w(exception) { "Recovery fragment queue receipt unavailable" }
+            }
+        }
+    }
+
+    /** Rolls back only the exact reservation whose packet was definitely not dispatched. */
+    private suspend fun releaseIncomingRecoveryClaim(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        missingMask: Int,
+    ) {
+        withContext(NonCancellable) {
+            retryIncomingImagePersistence {
+                databaseProvider.withDb { db ->
+                    db.imageTransferDao().releaseIncomingRecoveryRound(
+                        senderNode = senderNode,
+                        imageId = imageId,
+                        round = round,
+                        requestedMask = missingMask,
+                        previousRound = round - 1,
+                        updatedAt = nowMillis,
+                    )
+                } ?: throw IllegalStateException("No active database while releasing incoming recovery round")
             }
         }
     }
