@@ -282,6 +282,13 @@ abstract class CommonImageTransferDaoTest {
                 createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
             ),
         )
+        dao.insertFragmentsIgnore((0 until 4).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            )
+        })
 
         assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 1, 0b0010, 20L))
         assertEquals(0b1000, dao.claimRecoveryFragments(123L, 456L, 1, 0b1010, 21L))
@@ -306,6 +313,13 @@ abstract class CommonImageTransferDaoTest {
                 createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
             ),
         )
+        dao.insertFragmentsIgnore((0 until 4).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            )
+        })
 
         val claimedMasks = listOf(0b0001, 0b0010, 0b0100, 0b1000).mapIndexed { index, mask ->
             async { dao.claimRecoveryFragments(123L, 456L, 1, mask, 20L + index) }
@@ -316,6 +330,40 @@ abstract class CommonImageTransferDaoTest {
         val saved = requireNotNull(dao.getTransfer(123L, 456L))
         assertEquals(1, saved.recoveryRound)
         assertEquals(0b1111, saved.requestedMask)
+    }
+
+    @Test
+    fun missingRecoveryFragmentIsNotConsumedAndCanBeClaimedLater() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 2, encodedSize = 6,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+        dao.insertFragmentIgnore(
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = 0,
+                fragmentData = byteArrayOf(1, 2, 3), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            ),
+        )
+
+        assertEquals(0b01, dao.claimRecoveryFragments(123L, 456L, 1, 0b11, 20L))
+        assertEquals(0b10, dao.getTransfer(123L, 456L)?.requestedMask)
+        dao.insertFragmentIgnore(
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = 1,
+                fragmentData = byteArrayOf(4, 5, 6), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 21L,
+            ),
+        )
+
+        assertEquals(0b10, dao.claimRecoveryFragments(123L, 456L, 1, 0b11, 22L))
+        assertEquals(0b11, dao.getTransfer(123L, 456L)?.requestedMask)
     }
 
     @Test
