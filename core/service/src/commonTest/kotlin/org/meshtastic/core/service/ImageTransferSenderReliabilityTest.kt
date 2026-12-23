@@ -6,11 +6,19 @@ package org.meshtastic.core.service
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import org.meshtastic.sdk.QueueReceipt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class ImageTransferSenderReliabilityTest {
+    @Test
+    fun onlyExplicitNegativeReceiptsPermitFragmentRetry() {
+        assertEquals(true, isImageFragmentRetryable(QueueReceipt.Rejected))
+        assertEquals(true, isImageFragmentRetryable(QueueReceipt.NotDispatched))
+        assertEquals(false, isImageFragmentRetryable(QueueReceipt.Unconfirmed))
+    }
+
     @Test
     fun persistenceRetriesTransientFailuresUntilSaved() = runTest {
         var attempts = 0

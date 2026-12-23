@@ -173,7 +173,7 @@ class ImageTransferSenderImpl(
                 val receipt = awaitReceiptSafely(handle)
                 withContext(NonCancellable) {
                     retryImageTransferPersistence { persistQueueReceipt(transfer, fragment, receipt) }
-                    if (receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched) {
+                    if (isImageFragmentRetryable(receipt)) {
                         retryImageTransferPersistence { setFragmentPending(transfer, fragment) }
                     } else {
                         retryImageTransferPersistence { persistDispatch(transfer, fragment, nowMillis) }

@@ -6,6 +6,7 @@ package org.meshtastic.core.service
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import org.meshtastic.sdk.QueueReceipt
 
 /** Retries transient persistence failures. Cancellation is never swallowed. */
 internal suspend fun <T> retryImageTransferPersistence(
@@ -23,3 +24,7 @@ internal suspend fun <T> retryImageTransferPersistence(
         }
     }
 }
+
+/** Only explicit negative SDK receipts make a fragment safe to enqueue again. */
+internal fun isImageFragmentRetryable(receipt: QueueReceipt): Boolean =
+    receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched
