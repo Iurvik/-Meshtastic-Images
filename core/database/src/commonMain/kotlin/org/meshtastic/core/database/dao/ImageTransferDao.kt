@@ -216,6 +216,24 @@ interface ImageTransferDao {
         return newMask
     }
 
+    /**
+     * Releases only the unsent bits from an outgoing recovery batch.
+     * The round predicate prevents a stale interrupted batch from clearing requests in a newer round.
+     */
+    @Query(
+        "UPDATE image_transfer SET requested_mask = requested_mask & ~:releasedMask, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 1 " +
+            "AND state = :inProgressState AND recovery_round = :round AND (requested_mask & :releasedMask) != 0",
+    )
+    suspend fun releaseRecoveryFragments(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        releasedMask: Int,
+        updatedAt: Long,
+        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
+    ): Int
+
     /** Atomically claims the next recovery round for an active incoming transfer. */
     @Query(
         "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
