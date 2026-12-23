@@ -128,4 +128,23 @@ class ImageTransferSenderReliabilityTest {
         serviceScope.cancel()
     }
 
+
+    @Test
+    fun permanentPersistenceFailureDoesNotHoldRadioSessionOpen() = runTest {
+        val serviceScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val queue = ImageTransferPersistenceQueue(serviceScope)
+        var sessionFinished = false
+
+        val radioSession = launch {
+            queue.enqueue { error("permanent database failure") }
+            sessionFinished = true
+        }
+        runCurrent()
+
+        assertEquals(true, sessionFinished)
+        assertEquals(true, radioSession.isCompleted)
+        // The retry remains owned by the service scope and is cancelled only with service shutdown.
+        serviceScope.cancel()
+    }
+
 }
