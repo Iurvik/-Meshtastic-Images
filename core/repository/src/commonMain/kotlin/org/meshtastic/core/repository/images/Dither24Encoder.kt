@@ -144,7 +144,7 @@ object Dither24Encoder {
         var previousLength = 0
         for (row in 0 until image.blockHeight) {
             encodeRasterRow(image, row, encoder, lumaModels, blueModels, redModels)
-            val length = encoder.output.size + encoder.cacheSize
+            val length = encoder.estimatedLength
             costs[row] = (length - previousLength).toDouble() + 0.5
             previousLength = length
         }
@@ -382,6 +382,7 @@ object Dither24Encoder {
         private var cache = 0
         private var cacheSize = 1
         private val output = ArrayList<Int>()
+        val estimatedLength: Int get() = output.size + cacheSize
 
         private fun shiftLow() {
             if (low < 0xFF00_0000uL || low >= 0x1_0000_0000uL) {
