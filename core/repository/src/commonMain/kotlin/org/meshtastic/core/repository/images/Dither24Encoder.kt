@@ -95,6 +95,9 @@ object Dither24Encoder {
         require(image.chromaRed.size == blockWidth * blockHeight)
         require(image.chromaBlue.all { it in 0..14 } && image.chromaRed.all { it in 0..14 })
         validateRowAssignments(rowsByPacket, blockHeight)
+        require(contoursByPacket.all { it.size <= 64 }) {
+            "A Dither24 packet cannot contain more than 64 contours"
+        }
         val allContours = contoursByPacket.flatten()
         require(allContours.size <= 16 * 64)
         allContours.forEach { contour ->
