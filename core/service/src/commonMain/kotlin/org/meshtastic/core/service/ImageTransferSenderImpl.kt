@@ -115,16 +115,33 @@ class ImageTransferSenderImpl(
                 }
             }
 
-            val payload = ImageTransferProtocol.encodeImageFragment(
-                ImageTransferProtocol.ImageFragmentPacket(
-                    imageId = transfer.imageId,
-                    fragmentIndex = fragment.fragmentIndex,
-                    fragmentCount = transfer.fragmentCount,
-                    encodedSize = transfer.encodedSize,
-                    imageCrc32 = transfer.imageCrc32,
-                    fragmentData = fragment.fragmentData,
-                ),
-            )
+            val payload = try {
+                ImageTransferProtocol.encodeImageFragment(
+                    ImageTransferProtocol.ImageFragmentPacket(
+                        imageId = transfer.imageId,
+                        fragmentIndex = fragment.fragmentIndex,
+                        fragmentCount = transfer.fragmentCount,
+                        encodedSize = transfer.encodedSize,
+                        imageCrc32 = transfer.imageCrc32,
+                        fragmentData = fragment.fragmentData,
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Logger.e(error) { "Invalid persisted image fragment ${fragment.fragmentIndex}; isolating it" }
+                withContext(NonCancellable) {
+                    retryImageTransferPersistence {
+                        databaseProvider.withDb { db ->
+                            db.imageTransferDao().setFragmentStatus(
+                                transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
+                                ImageTransferFragmentEntity.STATUS_REJECTED, nowMillis,
+                            )
+                        }
+                    }
+                }
+                continue
+            }
             val packet = buildPacket(client, nodeNum, payload)
             val handle = try {
                 radioInterfaceService.sendPaced(session, packet)
@@ -140,9 +157,28 @@ class ImageTransferSenderImpl(
                 delay(RETRY_DELAY_MILLIS)
                 continue
             }
-            if (!handle.awaitDispatch()) {
-                val receipt = handle.awaitQueueReceipt()
-                persistQueueReceipt(transfer, fragment, receipt, dispatched = false)
+
+            // An exception from awaitDispatch is ambiguous: the packet may already have left the
+            // host queue. Conservatively persist DISPATCHED to prevent a duplicate transmission.
+            val dispatchConfirmed = try {
+                handle.awaitDispatch()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Logger.w(error) { "Image fragment dispatch outcome is ambiguous" }
+                true
+            }
+
+            if (!dispatchConfirmed) {
+                val receipt = awaitReceiptSafely(handle)
+                withContext(NonCancellable) {
+                    retryImageTransferPersistence { persistQueueReceipt(transfer, fragment, receipt) }
+                    if (receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched) {
+                        retryImageTransferPersistence { setFragmentPending(transfer, fragment) }
+                    } else {
+                        retryImageTransferPersistence { persistDispatch(transfer, fragment, nowMillis) }
+                    }
+                }
                 delay(RETRY_DELAY_MILLIS)
                 continue
             }
@@ -150,24 +186,18 @@ class ImageTransferSenderImpl(
             val dispatchedAt = nowMillis
             val nextDispatchAt = dispatchedAt +
                 Random.nextLong(MIN_PACKET_INTERVAL_MILLIS, MAX_PACKET_INTERVAL_MILLIS + 1)
-            // Once the SDK says the packet left the host queue, persist that fact even if disconnect starts now.
-            withContext(NonCancellable) { persistDispatch(transfer, fragment, dispatchedAt) }
+            withContext(NonCancellable) {
+                retryImageTransferPersistence { persistDispatch(transfer, fragment, dispatchedAt) }
+            }
 
-            val receipt = handle.awaitQueueReceipt()
-            persistQueueReceipt(transfer, fragment, receipt, dispatched = true)
-            if (receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched) {
-                databaseProvider.withDb { db ->
-                    db.imageTransferDao().setFragmentStatus(
-                        transfer.senderNode,
-                        transfer.imageId,
-                        fragment.fragmentIndex,
-                        ImageTransferFragmentEntity.STATUS_PENDING,
-                        nowMillis,
-                    )
+            val receipt = awaitReceiptSafely(handle)
+            withContext(NonCancellable) {
+                retryImageTransferPersistence { persistQueueReceipt(transfer, fragment, receipt) }
+                if (receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched) {
+                    retryImageTransferPersistence { setFragmentPending(transfer, fragment) }
                 }
             }
 
-            // Pace from the actual dispatch timestamp, not from receipt completion.
             val remaining = nextDispatchAt - nowMillis
             if (remaining > 0) delay(remaining)
         }
@@ -211,7 +241,7 @@ class ImageTransferSenderImpl(
     ) {
         databaseProvider.withDb { db ->
             val dao = db.imageTransferDao()
-            dao.recordFragmentDispatch(
+            val changed = dao.recordFragmentDispatch(
                 transfer.senderNode,
                 transfer.imageId,
                 fragment.fragmentIndex,
@@ -220,7 +250,31 @@ class ImageTransferSenderImpl(
                 null,
                 dispatchedAt,
             )
-            dao.recordInitialDispatch(transfer.senderNode, transfer.imageId, dispatchedAt, dispatchedAt)
+            if (changed > 0) {
+                dao.recordInitialDispatch(transfer.senderNode, transfer.imageId, dispatchedAt, dispatchedAt)
+            }
+        }
+    }
+
+    private suspend fun awaitReceiptSafely(handle: PacedMessageHandle): QueueReceipt =
+        try {
+            handle.awaitQueueReceipt()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Logger.w(error) { "Image fragment queue receipt unavailable; preserving dispatch state" }
+            QueueReceipt.Unconfirmed
+        }
+
+    private suspend fun setFragmentPending(
+        transfer: ImageTransferEntity,
+        fragment: ImageTransferFragmentEntity,
+    ) {
+        databaseProvider.withDb { db ->
+            db.imageTransferDao().setFragmentStatus(
+                transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
+                ImageTransferFragmentEntity.STATUS_PENDING, nowMillis,
+            )
         }
     }
 
@@ -228,26 +282,11 @@ class ImageTransferSenderImpl(
         transfer: ImageTransferEntity,
         fragment: ImageTransferFragmentEntity,
         receipt: QueueReceipt,
-        dispatched: Boolean,
     ) {
         databaseProvider.withDb { db ->
-            val dao = db.imageTransferDao()
-            dao.recordFragmentQueueReceipt(
-                transfer.senderNode,
-                transfer.imageId,
-                fragment.fragmentIndex,
-                receipt.name,
-                nowMillis,
+            db.imageTransferDao().recordFragmentQueueReceipt(
+                transfer.senderNode, transfer.imageId, fragment.fragmentIndex, receipt.name, nowMillis,
             )
-            if (!dispatched) {
-                dao.setFragmentStatus(
-                    transfer.senderNode,
-                    transfer.imageId,
-                    fragment.fragmentIndex,
-                    ImageTransferFragmentEntity.STATUS_PENDING,
-                    nowMillis,
-                )
-            }
         }
     }
 

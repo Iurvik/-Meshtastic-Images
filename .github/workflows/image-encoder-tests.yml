@@ -48,8 +48,11 @@ jobs:
             --tests "org.meshtastic.feature.messaging.images.Dither24ImageComposerPipelineTest" \
             --tests "org.meshtastic.feature.messaging.images.Dither24RendererTest"
 
-      - name: Run service lifecycle tests
-        run: ./gradlew :core:service:jvmTest --tests "org.meshtastic.core.service.MeshServiceOrchestratorTest"
+      - name: Run service lifecycle and image sender reliability tests
+        run: |
+          ./gradlew :core:service:jvmTest \
+            --tests "org.meshtastic.core.service.MeshServiceOrchestratorTest" \
+            --tests "org.meshtastic.core.service.ImageTransferSenderReliabilityTest"
 
       - name: Run Room migration tests
         run: |
