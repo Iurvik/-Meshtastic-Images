@@ -103,12 +103,12 @@ object Dither24Encoder {
 
         val result = packets.map { it.sorted().toMutableList() }.toMutableList()
         val lengths = result.map { rasterPayload(image, it).size }.toMutableList()
-        repeat(40) {
+        for (iteration in 0 until 40) {
             val heaviest = lengths.indices.maxBy { lengths[it] }
             val lightest = lengths.indices.minBy { lengths[it] }
             if (lengths[heaviest] <= Dither24Codec.MAX_PACKET_SIZE - Dither24Codec.HEADER_SIZE ||
                 heaviest == lightest
-            ) return@repeat
+            ) break
             var best: Triple<List<Int>, List<Int>, Pair<Int, Int>>? = null
             for (row in result[heaviest]) {
                 if (row - 1 in result[lightest] || row + 1 in result[lightest]) continue
@@ -123,7 +123,7 @@ object Dither24Encoder {
                     best = Triple(from, to, fromLength to toLength)
                 }
             }
-            val move = best ?: return@repeat
+            val move = best ?: break
             result[heaviest] = move.first.toMutableList()
             result[lightest] = move.second.toMutableList()
             lengths[heaviest] = move.third.first
