@@ -94,4 +94,38 @@ class ImageTransferSenderReliabilityTest {
         assertEquals(42, result)
         assertEquals(1, attempts)
     }
+
+    @Test
+    fun persistenceOutlivesRadioSessionAndReplacementWaitsForIt() = runTest {
+        val serviceScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val queue = ImageTransferPersistenceQueue(serviceScope)
+        val writeStarted = CompletableDeferred<Unit>()
+        val allowWrite = CompletableDeferred<Unit>()
+        var saved = false
+
+        queue.enqueue {
+            writeStarted.complete(Unit)
+            allowWrite.await()
+            saved = true
+        }
+        runCurrent()
+        assertEquals(true, writeStarted.isCompleted)
+
+        var replacementReadStarted = false
+        val replacementSession = launch {
+            queue.awaitIdle()
+            replacementReadStarted = true
+        }
+        runCurrent()
+        assertEquals(false, replacementReadStarted)
+
+        // Cancelling the replacement session does not cancel the service-lifetime write.
+        replacementSession.cancel()
+        allowWrite.complete(Unit)
+        advanceUntilIdle()
+        queue.awaitIdle()
+        assertEquals(true, saved)
+        serviceScope.cancel()
+    }
+
 }

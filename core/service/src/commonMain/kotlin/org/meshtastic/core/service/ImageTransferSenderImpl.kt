@@ -14,11 +14,9 @@ import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.toByteString
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
@@ -68,7 +66,10 @@ class ImageTransferSenderImpl(
     private val imageTransferPacketPacer: ImageTransferPacketPacer,
 ) : ImageTransferSender {
 
+    private lateinit var persistenceQueue: ImageTransferPersistenceQueue
+
     override fun start(scope: CoroutineScope) {
+        persistenceQueue = ImageTransferPersistenceQueue(scope)
         scope.launch {
             radioInterfaceService.activeSession.collectLatest { session ->
                 if (session != null) {
@@ -82,6 +83,8 @@ class ImageTransferSenderImpl(
 
     private suspend fun drainSession(session: RadioSessionContext) {
         while (radioInterfaceService.isSessionActive(session)) {
+            // Wait for an earlier session's app-lifetime write before reading PENDING fragments.
+            persistenceQueue.awaitIdle()
             val client = radioInterfaceService.clientForSession(session) ?: return
             val nodeNum = nodeManager.myNodeNum.value
             if (nodeNum == null) {
@@ -151,14 +154,12 @@ class ImageTransferSenderImpl(
                 throw cancelled
             } catch (error: Exception) {
                 Logger.e(error) { "Invalid persisted image fragment ${fragment.fragmentIndex}; isolating it" }
-                withContext(NonCancellable) {
-                    retryImageTransferPersistence {
-                        databaseProvider.withDb { db ->
-                            db.imageTransferDao().setFragmentStatus(
-                                transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
-                                ImageTransferFragmentEntity.STATUS_REJECTED, nowMillis,
-                            )
-                        }
+                persistenceQueue.enqueue {
+                    databaseProvider.withDb { db ->
+                        db.imageTransferDao().setFragmentStatus(
+                            transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
+                            ImageTransferFragmentEntity.STATUS_REJECTED, nowMillis,
+                        )
                     }
                 }
                 continue
@@ -209,27 +210,29 @@ class ImageTransferSenderImpl(
 
             if (!dispatchConfirmed) {
                 val receipt = awaitReceiptSafely(handle)
-                withContext(NonCancellable) {
-                    retryImageTransferPersistence { persistQueueReceipt(transfer, fragment, receipt) }
+                persistenceQueue.enqueue {
+                    persistQueueReceipt(transfer, fragment, receipt)
                     if (isImageFragmentRetryable(receipt)) {
-                        retryImageTransferPersistence { setFragmentPending(transfer, fragment) }
+                        setFragmentPending(transfer, fragment)
                     } else {
-                        retryImageTransferPersistence { persistDispatch(transfer, fragment, nowMillis) }
+                        persistDispatch(transfer, fragment, nowMillis)
                     }
                 }
                 continue
             }
 
             val dispatchedAt = nowMillis
-            withContext(NonCancellable) {
-                retryImageTransferPersistence { persistDispatch(transfer, fragment, dispatchedAt) }
+            // Persist dispatch in the service scope before waiting for the queue receipt. If the session ends
+            // during that wait, the replacement session still sees DISPATCHED rather than blindly resending.
+            persistenceQueue.enqueue {
+                persistDispatch(transfer, fragment, dispatchedAt)
             }
 
             val receipt = awaitReceiptSafely(handle)
-            withContext(NonCancellable) {
-                retryImageTransferPersistence { persistQueueReceipt(transfer, fragment, receipt) }
+            persistenceQueue.enqueue {
+                persistQueueReceipt(transfer, fragment, receipt)
                 if (receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched) {
-                    retryImageTransferPersistence { setFragmentPending(transfer, fragment) }
+                    setFragmentPending(transfer, fragment)
                 }
             }
         }
