@@ -28,14 +28,17 @@ interface ImageTransferDao {
     suspend fun insertOutgoingTransfer(
         transfer: ImageTransferEntity,
         fragments: List<ImageTransferFragmentEntity>,
-    ) {
+    ): Boolean {
         require(transfer.isOutgoing) { "Outgoing transfer required" }
         require(fragments.size == transfer.fragmentCount) { "Fragment count mismatch" }
-        insertTransfer(transfer)
+        // Allocate the ID and insert the outbox rows in one transaction. A collision is a normal
+        // allocation miss, not a failed enqueue; the caller can safely try another random ID.
+        if (insertTransferIgnore(transfer) == -1L) return false
         val inserted = insertFragmentsIgnore(fragments)
         check(inserted.size == fragments.size && inserted.all { it != -1L }) {
             "Could not persist every outgoing image fragment"
         }
+        return true
     }
 
     @Update
