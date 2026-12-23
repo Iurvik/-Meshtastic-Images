@@ -20,6 +20,13 @@ class ImageTransferSenderReliabilityTest {
     }
 
     @Test
+    fun ambiguousDispatchUsesNormalPacingButExplicitRejectionUsesShortRetry() {
+        assertEquals(10_000L, imageFragmentDelayMillis(QueueReceipt.Unconfirmed, 10_000L, 1_000L))
+        assertEquals(1_000L, imageFragmentDelayMillis(QueueReceipt.Rejected, 10_000L, 1_000L))
+        assertEquals(1_000L, imageFragmentDelayMillis(QueueReceipt.NotDispatched, 10_000L, 1_000L))
+    }
+
+    @Test
     fun persistenceRetriesTransientFailuresUntilSaved() = runTest {
         var attempts = 0
         val result = retryImageTransferPersistence(retryDelayMillis = 10) {
