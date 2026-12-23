@@ -41,6 +41,18 @@ import org.meshtastic.sdk.RadioClient
 import kotlin.random.Random
 
 /**
+ * Resume transfers that already dispatched an initial fragment before starting a new image.
+ * Among transfers in the same class, preserve FIFO order.
+ */
+internal fun prioritizeImageTransfersForScheduling(
+    transfers: List<ImageTransferEntity>,
+): List<ImageTransferEntity> = transfers.sortedWith(
+    compareBy<ImageTransferEntity> { it.lastInitialDispatchAt == null }
+        .thenBy { it.createdAt }
+        .thenBy { it.imageId },
+)
+
+/**
  * Drains persisted outgoing image fragments through the SDK's paced transport.
  *
  * There is exactly one loop per active radio session. A fragment is marked dispatched only after the SDK confirms that
@@ -74,12 +86,12 @@ class ImageTransferSenderImpl(
             val snapshot = databaseProvider.withReadDb { db ->
                 db.imageTransferDao().getAllTransfersSnapshot()
             }
-            val outgoing = snapshot
-                .filter {
+            val outgoing = prioritizeImageTransfersForScheduling(
+                snapshot.filter {
                     it.isOutgoing && it.senderNode == localSender &&
                         it.state == ImageTransferEntity.STATE_IN_PROGRESS
-                }
-                .sortedWith(compareBy<ImageTransferEntity> { it.createdAt }.thenBy { it.imageId })
+                },
+            )
             var candidate: ImageTransferEntity? = null
             var pending: ImageTransferFragmentEntity? = null
             for (transfer in outgoing) {
