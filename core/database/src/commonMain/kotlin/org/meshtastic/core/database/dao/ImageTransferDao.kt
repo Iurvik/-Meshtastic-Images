@@ -165,16 +165,19 @@ interface ImageTransferDao {
     )
     suspend fun recordInitialDispatch(senderNode: Long, imageId: Long, dispatchedAt: Long, updatedAt: Long): Int
 
+    /** Atomically claims a strictly newer recovery round for an active outgoing transfer. */
     @Query(
         "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
-            "WHERE sender_node = :senderNode AND image_id = :imageId",
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 1 " +
+            "AND state = :inProgressState AND recovery_round < :round",
     )
-    suspend fun updateRecoveryState(
+    suspend fun claimRecoveryRound(
         senderNode: Long,
         imageId: Long,
         round: Int,
         requestedMask: Int,
         updatedAt: Long,
+        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
     ): Int
 
     @Query("DELETE FROM image_transfer WHERE sender_node = :senderNode AND image_id = :imageId")
