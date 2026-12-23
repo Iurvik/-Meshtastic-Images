@@ -28,7 +28,6 @@ import org.meshtastic.core.repository.images.ImageTransferProtocol
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
-import org.meshtastic.sdk.QueueReceipt
 import kotlin.random.Random
 
 /** Persists validated incoming image fragments without involving the text-message repository. */
@@ -219,4 +218,12 @@ class ImageTransferPacketHandlerImpl(
         const val MIN_PACKET_INTERVAL_MILLIS = 5_000L
         const val MAX_PACKET_INTERVAL_MILLIS = 15_000L
     }
+}
+
+/** Expands a validated missing-fragment bitmask in deterministic wire-index order. */
+internal fun imageRecoveryFragmentIndices(missingMask: Int, fragmentCount: Int): List<Int> {
+    require(fragmentCount in 1..ImageTransferProtocol.MAX_FRAGMENT_COUNT)
+    val allowedMask = (1 shl fragmentCount) - 1
+    require(missingMask in 1..allowedMask) { "Missing-fragment mask is outside the transfer" }
+    return (0 until fragmentCount).filter { missingMask and (1 shl it) != 0 }
 }
