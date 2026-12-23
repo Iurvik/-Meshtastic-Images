@@ -120,11 +120,16 @@ object Dither24Renderer {
         height: Int,
         scale: Int,
     ): Array<Pair<Int, Int>> {
+        // Canvas 2D fill() antialiases contour edges. Use a 4x4 coverage grid so
+        // sub-pixel contour coverage is retained instead of hard scanline edges.
         val output = Array(width * height) { image.toneValues[3] to 3 }
         for (layer in 2 downTo 0) {
             val paths = image.layers[layer].map { contour -> smoothContour(contour, scale) }
-            fillNonZero(paths, width, height) { index ->
-                output[index] = image.toneValues[layer] to layer
+            fillNonZeroCoverage(paths, width, height) { index, coverage ->
+                val previous = output[index].first
+                val tone = image.toneValues[layer]
+                val blended = (previous * (1.0 - coverage) + tone * coverage).roundToInt()
+                output[index] = blended to layer
             }
         }
         return output
@@ -166,49 +171,62 @@ object Dither24Renderer {
         return out
     }
 
-    /** Scanline non-zero winding fill, matching Canvas fill('nonzero') for the smoothed contours. */
-    private fun fillNonZero(
+    /**
+     * Supersampled scanline non-zero winding fill. Coverage is composited per layer,
+     * matching the antialiased edge blending of CanvasRenderingContext2D.fill().
+     */
+    private fun fillNonZeroCoverage(
         paths: List<List<Pair<Double, Double>>>,
         width: Int,
         height: Int,
-        paint: (Int) -> Unit,
+        paint: (Int, Double) -> Unit,
     ) {
         if (paths.isEmpty()) return
+        val samples = 4
+        val sampleCount = samples * samples
         data class Crossing(val x: Double, val winding: Int)
         val crossings = ArrayList<Crossing>()
+        val coverage = IntArray(width)
         for (y in 0 until height) {
-            val scanY = y + 0.5
-            crossings.clear()
-            for (path in paths) {
-                if (path.size < 3) continue
-                for (i in path.indices) {
-                    val a = path[i]
-                    val b = path[(i + 1) % path.size]
-                    if (a.second <= scanY && b.second > scanY) {
-                        val x = a.first + (scanY - a.second) * (b.first - a.first) / (b.second - a.second)
-                        crossings += Crossing(x, 1)
-                    } else if (b.second <= scanY && a.second > scanY) {
-                        val x = b.first + (scanY - b.second) * (a.first - b.first) / (a.second - b.second)
-                        crossings += Crossing(x, -1)
+            coverage.fill(0)
+            for (subY in 0 until samples) {
+                val scanY = y + (subY + 0.5) / samples
+                crossings.clear()
+                for (path in paths) {
+                    if (path.size < 3) continue
+                    for (i in path.indices) {
+                        val a = path[i]
+                        val b = path[(i + 1) % path.size]
+                        if (a.second <= scanY && b.second > scanY) {
+                            val x = a.first + (scanY - a.second) * (b.first - a.first) / (b.second - a.second)
+                            crossings += Crossing(x, 1)
+                        } else if (b.second <= scanY && a.second > scanY) {
+                            val x = b.first + (scanY - b.second) * (a.first - b.first) / (a.second - b.second)
+                            crossings += Crossing(x, -1)
+                        }
                     }
                 }
+                crossings.sortBy { it.x }
+                var winding = 0
+                var previousX = 0.0
+                var cursor = 0
+                while (cursor < crossings.size) {
+                    val x = crossings[cursor].x
+                    if (winding != 0) {
+                        val from = max(0, ceil(previousX * samples - 0.5).toInt())
+                        val until = min(width * samples, ceil(x * samples - 0.5).toInt())
+                        for (sampleX in from until until) coverage[sampleX / samples]++
+                    }
+                    while (cursor < crossings.size && abs(crossings[cursor].x - x) < 1e-9) {
+                        winding += crossings[cursor].winding
+                        cursor++
+                    }
+                    previousX = x
+                }
             }
-            crossings.sortBy { it.x }
-            var winding = 0
-            var previousX = 0.0
-            var cursor = 0
-            while (cursor < crossings.size) {
-                val x = crossings[cursor].x
-                if (winding != 0) {
-                    val from = max(0, ceil(previousX - 0.5).toInt())
-                    val until = min(width, ceil(x - 0.5).toInt())
-                    for (pixelX in from until until) paint(y * width + pixelX)
-                }
-                while (cursor < crossings.size && abs(crossings[cursor].x - x) < 1e-9) {
-                    winding += crossings[cursor].winding
-                    cursor++
-                }
-                previousX = x
+            for (x in 0 until width) {
+                val covered = coverage[x]
+                if (covered != 0) paint(y * width + x, covered.toDouble() / sampleCount)
             }
         }
     }
