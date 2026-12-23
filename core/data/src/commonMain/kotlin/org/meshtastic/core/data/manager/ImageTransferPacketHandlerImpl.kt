@@ -9,14 +9,15 @@
 package org.meshtastic.core.data.manager
 
 import co.touchlab.kermit.Logger
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import org.meshtastic.core.common.di.ServiceScope
-import org.meshtastic.core.common.util.handledLaunch
-import okio.ByteString.Companion.toByteString
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.SingleIn
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import okio.ByteString.Companion.toByteString
+import org.meshtastic.core.common.di.ServiceScope
+import org.meshtastic.core.common.util.handledLaunch
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.entity.ImageTransferEntity
@@ -30,7 +31,6 @@ import org.meshtastic.core.repository.images.ImageTransferProtocol
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
-import kotlin.random.Random
 
 /** Persists validated incoming image fragments without involving the text-message repository. */
 @SingleIn(AppScope::class)
