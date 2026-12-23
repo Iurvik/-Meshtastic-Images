@@ -27,6 +27,8 @@ import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.repository.ImageTransferSender
+import org.meshtastic.core.repository.ImageTransferPacketPacer
+import org.meshtastic.core.repository.ImageTransferPacedDispatch
 import org.meshtastic.core.repository.NodeManager
 import org.meshtastic.core.repository.RadioInterfaceService
 import org.meshtastic.core.repository.RadioSessionContext
@@ -38,7 +40,6 @@ import org.meshtastic.proto.PortNum
 import org.meshtastic.sdk.PacedMessageHandle
 import org.meshtastic.sdk.QueueReceipt
 import org.meshtastic.sdk.RadioClient
-import kotlin.random.Random
 
 /**
  * Resume transfers that already dispatched an initial fragment before starting a new image.
@@ -64,6 +65,7 @@ class ImageTransferSenderImpl(
     private val databaseProvider: DatabaseProvider,
     private val radioInterfaceService: RadioInterfaceService,
     private val nodeManager: NodeManager,
+    private val imageTransferPacketPacer: ImageTransferPacketPacer,
 ) : ImageTransferSender {
 
     override fun start(scope: CoroutineScope) {
@@ -156,31 +158,47 @@ class ImageTransferSenderImpl(
                 continue
             }
             val packet = buildPacket(client, nodeNum, payload, ContactKey(transfer.contactKey).channel)
-            val handle = try {
-                radioInterfaceService.sendPaced(session, packet)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Logger.w(error) { "Could not enqueue image fragment ${fragment.fragmentIndex}" }
-                delay(RETRY_DELAY_MILLIS)
-                continue
-            } ?: return
+            val pacedDispatch = imageTransferPacketPacer.withPacedDispatch {
+                val handle = try {
+                    radioInterfaceService.sendPaced(session, packet)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Logger.w(error) { "Could not enqueue image fragment ${fragment.fragmentIndex}" }
+                    return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                        value = null, admitted = false, dispatched = false,
+                    )
+                } ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                    value = null, admitted = false, dispatched = false,
+                )
 
-            if (!awaitAdmission(handle)) {
+                if (!awaitAdmission(handle)) {
+                    return@withPacedDispatch ImageTransferPacedDispatch(
+                        value = handle, admitted = false, dispatched = false,
+                    )
+                }
+
+                // An exception from awaitDispatch is ambiguous: the packet may already have left the
+                // host queue. Conservatively treat it as dispatched to preserve global packet spacing.
+                val confirmed = try {
+                    handle.awaitDispatch()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Logger.w(error) { "Image fragment dispatch outcome is ambiguous" }
+                    true
+                }
+                ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = confirmed)
+            }
+            val handle = pacedDispatch.value ?: run {
                 delay(RETRY_DELAY_MILLIS)
                 continue
             }
-
-            // An exception from awaitDispatch is ambiguous: the packet may already have left the
-            // host queue. Conservatively persist DISPATCHED to prevent a duplicate transmission.
-            val dispatchConfirmed = try {
-                handle.awaitDispatch()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Logger.w(error) { "Image fragment dispatch outcome is ambiguous" }
-                true
+            if (!pacedDispatch.admitted) {
+                delay(RETRY_DELAY_MILLIS)
+                continue
             }
+            val dispatchConfirmed = pacedDispatch.dispatched
 
             if (!dispatchConfirmed) {
                 val receipt = awaitReceiptSafely(handle)
@@ -192,14 +210,10 @@ class ImageTransferSenderImpl(
                         retryImageTransferPersistence { persistDispatch(transfer, fragment, nowMillis) }
                     }
                 }
-                val pacedDelay = Random.nextLong(MIN_PACKET_INTERVAL_MILLIS, MAX_PACKET_INTERVAL_MILLIS + 1)
-                delay(imageFragmentDelayMillis(receipt, pacedDelay, RETRY_DELAY_MILLIS))
                 continue
             }
 
             val dispatchedAt = nowMillis
-            val nextDispatchAt = dispatchedAt +
-                Random.nextLong(MIN_PACKET_INTERVAL_MILLIS, MAX_PACKET_INTERVAL_MILLIS + 1)
             withContext(NonCancellable) {
                 retryImageTransferPersistence { persistDispatch(transfer, fragment, dispatchedAt) }
             }
@@ -211,9 +225,6 @@ class ImageTransferSenderImpl(
                     retryImageTransferPersistence { setFragmentPending(transfer, fragment) }
                 }
             }
-
-            val remaining = nextDispatchAt - nowMillis
-            if (remaining > 0) delay(remaining)
         }
     }
 
@@ -309,8 +320,6 @@ class ImageTransferSenderImpl(
         const val DEFAULT_HOP_LIMIT = 3
         const val RETRY_DELAY_MILLIS = 1_000L
         const val IDLE_POLL_MILLIS = 5_000L
-        const val MIN_PACKET_INTERVAL_MILLIS = 5_000L
-        const val MAX_PACKET_INTERVAL_MILLIS = 15_000L
         const val MIN_TRANSFER_INTERVAL_MILLIS = 10 * 60 * 1_000L
         const val UINT32_MAX = 0xFFFF_FFFFL
     }

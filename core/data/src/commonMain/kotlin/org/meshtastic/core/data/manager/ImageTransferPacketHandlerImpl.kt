@@ -27,6 +27,8 @@ import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.repository.ImageTransferPacketHandler
+import org.meshtastic.core.repository.ImageTransferPacketPacer
+import org.meshtastic.core.repository.ImageTransferPacedDispatch
 import org.meshtastic.core.repository.NodeManager
 import org.meshtastic.core.repository.RadioInterfaceService
 import org.meshtastic.core.repository.images.ImageTransferProtocol
@@ -42,6 +44,7 @@ class ImageTransferPacketHandlerImpl(
     private val radioInterfaceService: RadioInterfaceService,
     private val nodeManager: NodeManager,
     private val scope: ServiceScope,
+    private val imageTransferPacketPacer: ImageTransferPacketPacer,
 ) : ImageTransferPacketHandler {
 
     /** Recovery requests heard from peers, keyed by the exact transfer and recovery round. */
@@ -197,16 +200,35 @@ class ImageTransferPacketHandlerImpl(
                 it.hop_limit = hopLimit
                 it.decoded = data
             }.build()
-            val handle = radioInterfaceService.sendPaced(session, packet) ?: return@handledLaunch
+            val paced = imageTransferPacketPacer.withPacedDispatch {
+                val handle = radioInterfaceService.sendPaced(session, packet)
+                    ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                        value = null, admitted = false, dispatched = false,
+                    )
+                if (!handle.awaitAdmission()) {
+                    return@withPacedDispatch ImageTransferPacedDispatch(
+                        value = handle, admitted = false, dispatched = false,
+                    )
+                }
+                val dispatched = try {
+                    handle.awaitDispatch()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    Logger.w(exception) { "Image recovery request dispatch outcome is ambiguous" }
+                    true
+                }
+                ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+            }
+            val handle = paced.value ?: return@handledLaunch
+            if (!paced.admitted || !paced.dispatched) return@handledLaunch
             try {
-                if (!handle.awaitAdmission()) return@handledLaunch
-                if (!handle.awaitDispatch()) return@handledLaunch
                 // A queue receipt is local transport evidence, not confirmation that the sender received the request.
                 handle.awaitQueueReceipt()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                Logger.w(exception) { "Image recovery request dispatch failed for imageId=$imageId" }
+                Logger.w(exception) { "Image recovery request queue receipt unavailable for imageId=$imageId" }
             }
         }
     }
@@ -293,20 +315,35 @@ class ImageTransferPacketHandlerImpl(
                 it.hop_limit = hopLimit
                 it.decoded = data
             }.build()
-            val handle = radioInterfaceService.sendPaced(session, outgoing) ?: return
+            val paced = imageTransferPacketPacer.withPacedDispatch {
+                val handle = radioInterfaceService.sendPaced(session, outgoing)
+                    ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                        value = null, admitted = false, dispatched = false,
+                    )
+                if (!handle.awaitAdmission()) {
+                    return@withPacedDispatch ImageTransferPacedDispatch(
+                        value = handle, admitted = false, dispatched = false,
+                    )
+                }
+                val dispatched = try {
+                    handle.awaitDispatch()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    Logger.w(exception) { "Recovery fragment dispatch outcome is ambiguous" }
+                    true
+                }
+                ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+            }
+            val handle = paced.value ?: return
+            if (!paced.admitted || !paced.dispatched) return
             try {
-                if (!handle.awaitAdmission()) return
-                if (!handle.awaitDispatch()) return
                 // Queue receipts are local transport information, never remote delivery acknowledgements.
                 handle.awaitQueueReceipt()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                Logger.w(exception) { "Recovery fragment dispatch failed" }
-                return
-            }
-            if (index < fragments.lastIndex) {
-                delay(Random.nextLong(MIN_PACKET_INTERVAL_MILLIS, MAX_PACKET_INTERVAL_MILLIS + 1))
+                Logger.w(exception) { "Recovery fragment queue receipt unavailable" }
             }
         }
     }
@@ -361,8 +398,6 @@ class ImageTransferPacketHandlerImpl(
         const val MAGIC_1 = 0x49
         const val UINT32_MAX = 0xFFFF_FFFFL
         const val DEFAULT_HOP_LIMIT = 3
-        const val MIN_PACKET_INTERVAL_MILLIS = 5_000L
-        const val MAX_PACKET_INTERVAL_MILLIS = 15_000L
         const val RECOVERY_QUIET_PERIOD_MILLIS = 60_000L
         const val MIN_RECOVERY_JITTER_MILLIS = 5_000L
         const val MAX_RECOVERY_JITTER_MILLIS = 15_000L
