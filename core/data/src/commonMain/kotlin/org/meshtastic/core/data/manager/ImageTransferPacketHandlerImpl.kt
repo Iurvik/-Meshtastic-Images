@@ -15,6 +15,8 @@ import dev.zacsweers.metro.SingleIn
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import okio.ByteString.Companion.toByteString
 import org.meshtastic.core.common.di.ServiceScope
 import org.meshtastic.core.common.util.handledLaunch
@@ -41,6 +43,9 @@ class ImageTransferPacketHandlerImpl(
     private val nodeManager: NodeManager,
     private val scope: ServiceScope,
 ) : ImageTransferPacketHandler {
+
+    /** Recovery requests heard from peers, keyed by the exact transfer and recovery round. */
+    private val observedRecoveryRequests = MutableStateFlow<Map<RecoveryObservationKey, RecoveryObservation>>(emptyMap())
 
     override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
         val payload = packet.decoded?.payload?.toByteArray() ?: return
@@ -131,7 +136,22 @@ class ImageTransferPacketHandlerImpl(
             val currentFragments = databaseProvider.withReadDb { db ->
                 db.imageTransferDao().getFragments(senderNode, imageId)
             }
-            val missingMask = imageMissingFragmentMask(current.fragmentCount, currentFragments.map { it.fragmentIndex })
+            val locallyMissingMask = imageMissingFragmentMask(
+                current.fragmentCount,
+                currentFragments.map { it.fragmentIndex },
+            )
+            val observationKey = RecoveryObservationKey(
+                senderNode = senderNode,
+                imageId = imageId,
+                imageCrc32 = current.imageCrc32,
+                fragmentCount = current.fragmentCount,
+                round = current.recoveryRound + 1,
+            )
+            val observedMask = observedRecoveryRequests.value[observationKey]
+                ?.takeIf { nowMillis - it.observedAt <= RECOVERY_OBSERVATION_RETENTION_MILLIS }
+                ?.missingMask ?: 0
+            val missingMask = remainingRecoveryMask(locallyMissingMask, observedMask)
+            // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.
             if (missingMask == 0) return@handledLaunch
 
             val session = radioInterfaceService.activeSession.value ?: return@handledLaunch
@@ -199,6 +219,10 @@ class ImageTransferPacketHandlerImpl(
             Logger.w(exception) { "Dropping malformed image recovery request" }
             return
         }
+        // Every receiver listens to the broadcast, not only the original sender. Remember the
+        // requested mask so peers can suppress duplicate requests or ask only for uncovered bits.
+        observeRecoveryRequest(request)
+
         val nodeNum = nodeManager.myNodeNum.value ?: return
         val senderNode = nodeNum.toLong() and UINT32_MAX
         if (request.targetSenderNode != senderNode) return
@@ -287,6 +311,37 @@ class ImageTransferPacketHandlerImpl(
         }
     }
 
+    private fun observeRecoveryRequest(request: ImageTransferProtocol.RecoveryRequest) {
+        val key = RecoveryObservationKey(
+            senderNode = request.targetSenderNode,
+            imageId = request.imageId,
+            imageCrc32 = request.imageCrc32,
+            fragmentCount = request.fragmentCount,
+            round = request.round,
+        )
+        val observedAt = nowMillis
+        observedRecoveryRequests.update { previous ->
+            val fresh = previous.filterValues {
+                observedAt - it.observedAt <= RECOVERY_OBSERVATION_RETENTION_MILLIS
+            }
+            val old = fresh[key]
+            fresh + (key to RecoveryObservation(
+                missingMask = (old?.missingMask ?: 0) or request.missingMask,
+                observedAt = observedAt,
+            ))
+        }
+    }
+
+    private data class RecoveryObservationKey(
+        val senderNode: Long,
+        val imageId: Long,
+        val imageCrc32: Long,
+        val fragmentCount: Int,
+        val round: Int,
+    )
+
+    private data class RecoveryObservation(val missingMask: Int, val observedAt: Long)
+
     private fun ByteArray.isRecoveryRequestEnvelope(): Boolean =
         size >= 4 &&
             (this[0].toInt() and 0xFF) == MAGIC_0 &&
@@ -312,6 +367,7 @@ class ImageTransferPacketHandlerImpl(
         const val MIN_RECOVERY_JITTER_MILLIS = 5_000L
         const val MAX_RECOVERY_JITTER_MILLIS = 15_000L
         const val MAX_RECOVERY_ROUNDS = 3
+        const val RECOVERY_OBSERVATION_RETENTION_MILLIS = 60_000L
     }
 }
 
