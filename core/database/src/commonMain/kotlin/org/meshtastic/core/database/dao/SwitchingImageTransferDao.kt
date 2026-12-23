@@ -27,11 +27,9 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
     override suspend fun insertOutgoingTransfer(
         transfer: ImageTransferEntity,
         fragments: List<ImageTransferFragmentEntity>,
-    ) {
-        check(dbManager.withDb { it.imageTransferDao().insertOutgoingTransfer(transfer, fragments) } != null) {
-            "No active database is available for image transfer"
-        }
-    }
+    ): Boolean =
+        dbManager.withDb { it.imageTransferDao().insertOutgoingTransfer(transfer, fragments) }
+            ?: error("No active database is available for image transfer")
 
     override suspend fun updateTransfer(transfer: ImageTransferEntity) {
         dbManager.withDb { it.imageTransferDao().updateTransfer(transfer) }
