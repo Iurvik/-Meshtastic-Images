@@ -40,6 +40,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.meshtastic.core.model.ContactSettings
 import org.meshtastic.core.repository.ActiveConversationTracker
+import org.meshtastic.core.repository.ImageTransferQueueRepository
 import org.meshtastic.core.repository.ConnectionIdentity
 import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.CustomEmojiPrefs
@@ -162,6 +163,7 @@ class MessageViewModelTest {
                 messagingController = messagingController,
                 packetRepository = packetRepository,
                 imageRepository = imageRepository,
+                imageTransferQueueRepository = mock<ImageTransferQueueRepository>(MockMode.autofill),
                 sendMessageUseCase = sendMessageUseCase,
                 customEmojiPrefs = customEmojiPrefs,
                 homoglyphEncodingPrefs = homoglyphPrefs,
