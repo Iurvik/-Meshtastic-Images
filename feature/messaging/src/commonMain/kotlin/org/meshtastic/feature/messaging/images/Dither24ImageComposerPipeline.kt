@@ -46,8 +46,9 @@ object Dither24ImageComposerPipeline {
         val preview: Dither24Renderer.RgbaImage
         val mode: Mode
         if (useVector) {
-            packets = requireNotNull(vector).packets
-            preview = Dither24Renderer.render(Dither24Decoder.DecodedImage.Vector(vector.image))
+            val selectedVector = requireNotNull(vector)
+            packets = selectedVector.packets
+            preview = Dither24Renderer.render(Dither24Decoder.DecodedImage.Vector(selectedVector.image))
             mode = Mode.VECTOR
         } else {
             packets = raster.packets
