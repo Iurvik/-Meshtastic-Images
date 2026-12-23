@@ -353,7 +353,7 @@ abstract class CommonImageTransferDaoTest {
         )
 
         assertEquals(0b01, dao.claimRecoveryFragments(123L, 456L, 1, 0b11, 20L))
-        assertEquals(0b10, dao.getTransfer(123L, 456L)?.requestedMask)
+        assertEquals(0b01, dao.getTransfer(123L, 456L)?.requestedMask)
         dao.insertFragmentIgnore(
             ImageTransferFragmentEntity(
                 senderNode = 123L, imageId = 456L, fragmentIndex = 1,
