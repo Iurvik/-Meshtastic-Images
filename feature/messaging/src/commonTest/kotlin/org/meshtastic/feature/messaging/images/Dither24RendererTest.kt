@@ -105,6 +105,82 @@ class Dither24RendererTest {
     }
 
     @Test
+    fun rendersOppositeWindingInnerContourAsHole() {
+        val image = Dither24Decoder.VectorImage(
+            gridWidth = 64,
+            gridHeight = 48,
+            cellSize = 16,
+            toneValues = intArrayOf(24, 88, 152, 216),
+            layers = listOf(
+                listOf(
+                    listOf(
+                        Dither24Decoder.Point(8, 8),
+                        Dither24Decoder.Point(40, 8),
+                        Dither24Decoder.Point(40, 40),
+                        Dither24Decoder.Point(8, 40),
+                    ),
+                    listOf(
+                        Dither24Decoder.Point(16, 16),
+                        Dither24Decoder.Point(16, 32),
+                        Dither24Decoder.Point(32, 32),
+                        Dither24Decoder.Point(32, 16),
+                    ),
+                ),
+                emptyList(),
+                emptyList(),
+            ),
+            chromaBlue = IntArray(12) { 7 },
+            chromaRed = IntArray(12) { 7 },
+            missingRows = 0,
+            receivedRows = BooleanArray(3) { true },
+        )
+
+        val rendered = Dither24Renderer.renderVector(image)
+        fun redAt(x: Int, y: Int) = rendered.pixels[(y * rendered.width + x) * 4].toInt() and 0xFF
+
+        assertEquals(24, redAt(12 * 8, 12 * 8), "Outer contour should be filled")
+        assertEquals(216, redAt(24 * 8, 24 * 8), "Opposite-winding inner contour should remain a hole")
+    }
+
+    @Test
+    fun overlappingSameWindingContoursRemainFilled() {
+        val image = Dither24Decoder.VectorImage(
+            gridWidth = 64,
+            gridHeight = 48,
+            cellSize = 16,
+            toneValues = intArrayOf(24, 88, 152, 216),
+            layers = listOf(
+                listOf(
+                    listOf(
+                        Dither24Decoder.Point(8, 8),
+                        Dither24Decoder.Point(28, 8),
+                        Dither24Decoder.Point(28, 28),
+                        Dither24Decoder.Point(8, 28),
+                    ),
+                    listOf(
+                        Dither24Decoder.Point(20, 20),
+                        Dither24Decoder.Point(40, 20),
+                        Dither24Decoder.Point(40, 40),
+                        Dither24Decoder.Point(20, 40),
+                    ),
+                ),
+                emptyList(),
+                emptyList(),
+            ),
+            chromaBlue = IntArray(12) { 7 },
+            chromaRed = IntArray(12) { 7 },
+            missingRows = 0,
+            receivedRows = BooleanArray(3) { true },
+        )
+
+        val rendered = Dither24Renderer.renderVector(image)
+        fun redAt(x: Int, y: Int) = rendered.pixels[(y * rendered.width + x) * 4].toInt() and 0xFF
+
+        assertEquals(24, redAt(24 * 8, 24 * 8), "Overlap of same-winding contours should be filled")
+        assertEquals(216, redAt(48 * 8, 12 * 8), "Area outside both contours should remain background")
+    }
+
+    @Test
     fun rejectsInvalidSaturation() {
         val image = Dither24Decoder.RasterImage(
             width = 8,
