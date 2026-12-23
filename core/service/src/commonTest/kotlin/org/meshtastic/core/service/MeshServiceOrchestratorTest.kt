@@ -37,6 +37,7 @@ import org.meshtastic.core.common.util.safeCatchingAll
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.repository.MeshConnectionManager
 import org.meshtastic.core.repository.MeshNotificationManager
+import org.meshtastic.core.repository.ImageTransferSender
 import org.meshtastic.core.repository.NodeManager
 import org.meshtastic.core.repository.RadioInterfaceService
 import org.meshtastic.core.repository.RadioSessionContext
@@ -66,6 +67,7 @@ class MeshServiceOrchestratorTest {
     private val takPrefs: TakPrefs = mock(MockMode.autofill)
     private val databaseManager: DatabaseManager = mock(MockMode.autofill)
     private val connectionManager: MeshConnectionManager = mock(MockMode.autofill)
+    private val imageTransferSender: ImageTransferSender = mock(MockMode.autofill)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val testDispatcher = UnconfinedTestDispatcher()
@@ -114,6 +116,7 @@ class MeshServiceOrchestratorTest {
             dispatchers = dispatchers,
             localNetworkAccess = localNetworkAccess,
             lastBleNodeRecorder = {},
+            imageTransferSender = imageTransferSender,
         )
     }
 
@@ -126,6 +129,7 @@ class MeshServiceOrchestratorTest {
         assertTrue(orchestrator.isRunning)
 
         verify { serviceNotifications.initChannels() }
+        verify { imageTransferSender.start(any()) }
         verify { nodeManager.loadCachedNodeDB() }
 
         orchestrator.stop()

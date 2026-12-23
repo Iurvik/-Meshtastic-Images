@@ -39,6 +39,7 @@ import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.DeviceAddress
 import org.meshtastic.core.repository.MeshConnectionManager
 import org.meshtastic.core.repository.MeshNotificationManager
+import org.meshtastic.core.repository.ImageTransferSender
 import org.meshtastic.core.repository.NodeManager
 import org.meshtastic.core.repository.RadioInterfaceService
 import org.meshtastic.core.repository.ServiceStateWriter
@@ -77,6 +78,7 @@ class MeshServiceOrchestrator(
     private val dispatchers: CoroutineDispatchers,
     private val localNetworkAccess: LocalNetworkAccess,
     private val lastBleNodeRecorder: LastBleNodeRecorder,
+    private val imageTransferSender: ImageTransferSender,
 ) {
     // Per-start coroutine scope. A fresh scope is created on each start() and cancelled on stop(), so all collectors
     // launched from start() are torn down cleanly and do not accumulate across start/stop/start cycles.
@@ -157,6 +159,7 @@ class MeshServiceOrchestrator(
         Logger.i { "Starting mesh service orchestrator" }
 
         serviceNotifications.initChannels()
+        imageTransferSender.start(newScope)
         connectionManager.updateStatusNotification()
 
         // Observe TAK server pref to start/stop

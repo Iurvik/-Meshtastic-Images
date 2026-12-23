@@ -1,0 +1,263 @@
+/*
+ * Copyright (c) 2026 Meshtastic LLC
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+package org.meshtastic.core.service
+
+import co.touchlab.kermit.Logger
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.toByteString
+import org.meshtastic.core.common.util.nowMillis
+import org.meshtastic.core.database.DatabaseProvider
+import org.meshtastic.core.database.entity.ImageTransferEntity
+import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.model.NodeAddress
+import org.meshtastic.core.repository.ImageTransferSender
+import org.meshtastic.core.repository.NodeManager
+import org.meshtastic.core.repository.RadioInterfaceService
+import org.meshtastic.core.repository.RadioSessionContext
+import org.meshtastic.core.repository.runInSession
+import org.meshtastic.core.repository.images.ImageTransferProtocol
+import org.meshtastic.proto.Data
+import org.meshtastic.proto.MeshPacket
+import org.meshtastic.proto.PortNum
+import org.meshtastic.sdk.PacedMessageHandle
+import org.meshtastic.sdk.QueueReceipt
+import org.meshtastic.sdk.RadioClient
+import kotlin.random.Random
+
+/**
+ * Drains persisted outgoing image fragments through the SDK's paced transport.
+ *
+ * There is exactly one loop per active radio session. A fragment is marked dispatched only after the SDK confirms that
+ * it left the paced host queue; radio queue receipts are recorded separately and are never treated as remote delivery.
+ */
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
+class ImageTransferSenderImpl(
+    private val databaseProvider: DatabaseProvider,
+    private val radioInterfaceService: RadioInterfaceService,
+    private val nodeManager: NodeManager,
+) : ImageTransferSender {
+
+    override fun start(scope: CoroutineScope) {
+        scope.launch {
+            radioInterfaceService.activeSession.collectLatest { session ->
+                if (session != null) {
+                    radioInterfaceService.runInSession(session) {
+                        drainSession(session)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun drainSession(session: RadioSessionContext) {
+        while (radioInterfaceService.isSessionActive(session)) {
+            val client = radioInterfaceService.clientForSession(session) ?: return
+            val nodeNum = nodeManager.myNodeNum.value ?: return
+            val localSender = nodeNum.toLong() and UINT32_MAX
+            val snapshot = databaseProvider.withReadDb { db ->
+                db.imageTransferDao().getAllTransfersSnapshot()
+            }
+            val outgoing = snapshot
+                .filter {
+                    it.isOutgoing && it.senderNode == localSender &&
+                        it.state == ImageTransferEntity.STATE_IN_PROGRESS
+                }
+                .sortedWith(compareBy<ImageTransferEntity> { it.createdAt }.thenBy { it.imageId })
+            var candidate: ImageTransferEntity? = null
+            var pending: ImageTransferFragmentEntity? = null
+            for (transfer in outgoing) {
+                val firstPending = databaseProvider.withReadDb { db ->
+                    db.imageTransferDao().getPendingOutgoingFragments(transfer.senderNode, transfer.imageId)
+                        .firstOrNull()
+                }
+                if (firstPending != null) {
+                    candidate = transfer
+                    pending = firstPending
+                    break
+                }
+            }
+            val transfer = candidate
+            val fragment = pending
+            if (transfer == null || fragment == null) {
+                delay(IDLE_POLL_MILLIS)
+                continue
+            }
+
+            // An already-started transfer resumes immediately. A new transfer observes the ten-minute
+            // spacing from the last initial-fragment dispatch of any outgoing transfer, including completed ones.
+            if (transfer.lastInitialDispatchAt == null) {
+                val previousDispatch = snapshot.asSequence()
+                    .filter { it.isOutgoing && it.senderNode == localSender }
+                    .mapNotNull { it.lastInitialDispatchAt }
+                    .maxOrNull()
+                if (previousDispatch != null) {
+                    val waitMillis = previousDispatch + MIN_TRANSFER_INTERVAL_MILLIS - nowMillis
+                    if (waitMillis > 0) {
+                        delay(waitMillis)
+                        continue
+                    }
+                }
+            }
+
+            val payload = ImageTransferProtocol.encodeImageFragment(
+                ImageTransferProtocol.ImageFragmentPacket(
+                    imageId = transfer.imageId,
+                    fragmentIndex = fragment.fragmentIndex,
+                    fragmentCount = transfer.fragmentCount,
+                    encodedSize = transfer.encodedSize,
+                    imageCrc32 = transfer.imageCrc32,
+                    fragmentData = fragment.fragmentData,
+                ),
+            )
+            val packet = buildPacket(client, nodeNum, payload)
+            val handle = try {
+                radioInterfaceService.sendPaced(session, packet)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Logger.w(error) { "Could not enqueue image fragment ${fragment.fragmentIndex}" }
+                delay(RETRY_DELAY_MILLIS)
+                continue
+            } ?: return
+
+            if (!awaitAdmission(handle)) {
+                delay(RETRY_DELAY_MILLIS)
+                continue
+            }
+            if (!handle.awaitDispatch()) {
+                val receipt = handle.awaitQueueReceipt()
+                persistQueueReceipt(transfer, fragment, receipt, dispatched = false)
+                delay(RETRY_DELAY_MILLIS)
+                continue
+            }
+
+            val dispatchedAt = nowMillis
+            val nextDispatchAt = dispatchedAt +
+                Random.nextLong(MIN_PACKET_INTERVAL_MILLIS, MAX_PACKET_INTERVAL_MILLIS + 1)
+            // Once the SDK says the packet left the host queue, persist that fact even if disconnect starts now.
+            withContext(NonCancellable) { persistDispatch(transfer, fragment, dispatchedAt) }
+
+            val receipt = handle.awaitQueueReceipt()
+            persistQueueReceipt(transfer, fragment, receipt, dispatched = true)
+            if (receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched) {
+                databaseProvider.withDb { db ->
+                    db.imageTransferDao().setFragmentStatus(
+                        transfer.senderNode,
+                        transfer.imageId,
+                        fragment.fragmentIndex,
+                        ImageTransferFragmentEntity.STATUS_PENDING,
+                        nowMillis,
+                    )
+                }
+            }
+
+            // Pace from the actual dispatch timestamp, not from receipt completion.
+            val remaining = nextDispatchAt - nowMillis
+            if (remaining > 0) delay(remaining)
+        }
+    }
+
+    private suspend fun awaitAdmission(handle: PacedMessageHandle): Boolean =
+        try {
+            handle.awaitAdmission()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Logger.w(error) { "Image fragment admission failed" }
+            false
+        }
+
+    private fun buildPacket(client: RadioClient, nodeNum: Int, payload: ByteArray): MeshPacket {
+        val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+            ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+        val data = Data.Builder()
+            .also {
+                it.portnum = PortNum.PRIVATE_APP
+                it.payload = payload.toByteString()
+            }
+            .build()
+        return MeshPacket.Builder()
+            .also {
+                it.from = nodeNum
+                it.to = NodeAddress.NODENUM_BROADCAST
+                it.id = client.nextPacketId().raw
+                it.want_ack = false
+                it.hop_limit = hopLimit
+                it.decoded = data
+            }
+            .build()
+    }
+
+    private suspend fun persistDispatch(
+        transfer: ImageTransferEntity,
+        fragment: ImageTransferFragmentEntity,
+        dispatchedAt: Long,
+    ) {
+        databaseProvider.withDb { db ->
+            val dao = db.imageTransferDao()
+            dao.recordFragmentDispatch(
+                transfer.senderNode,
+                transfer.imageId,
+                fragment.fragmentIndex,
+                ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                dispatchedAt,
+                null,
+                dispatchedAt,
+            )
+            dao.recordInitialDispatch(transfer.senderNode, transfer.imageId, dispatchedAt, dispatchedAt)
+        }
+    }
+
+    private suspend fun persistQueueReceipt(
+        transfer: ImageTransferEntity,
+        fragment: ImageTransferFragmentEntity,
+        receipt: QueueReceipt,
+        dispatched: Boolean,
+    ) {
+        databaseProvider.withDb { db ->
+            val dao = db.imageTransferDao()
+            dao.recordFragmentQueueReceipt(
+                transfer.senderNode,
+                transfer.imageId,
+                fragment.fragmentIndex,
+                receipt.name,
+                nowMillis,
+            )
+            if (!dispatched) {
+                dao.setFragmentStatus(
+                    transfer.senderNode,
+                    transfer.imageId,
+                    fragment.fragmentIndex,
+                    ImageTransferFragmentEntity.STATUS_PENDING,
+                    nowMillis,
+                )
+            }
+        }
+    }
+
+    private companion object {
+        const val DEFAULT_HOP_LIMIT = 3
+        const val RETRY_DELAY_MILLIS = 1_000L
+        const val IDLE_POLL_MILLIS = 5_000L
+        const val MIN_PACKET_INTERVAL_MILLIS = 5_000L
+        const val MAX_PACKET_INTERVAL_MILLIS = 15_000L
+        const val MIN_TRANSFER_INTERVAL_MILLIS = 10 * 60 * 1_000L
+        const val UINT32_MAX = 0xFFFF_FFFFL
+    }
+}
