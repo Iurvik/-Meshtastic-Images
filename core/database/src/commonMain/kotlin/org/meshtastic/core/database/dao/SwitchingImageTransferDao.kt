@@ -167,6 +167,20 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
             it.imageTransferDao().claimRecoveryFragments(senderNode, imageId, round, requestedMask, updatedAt)
         } ?: 0
 
+    override suspend fun releaseRecoveryFragments(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        releasedMask: Int,
+        updatedAt: Long,
+        inProgressState: String,
+    ): Int =
+        dbManager.withDb {
+            it.imageTransferDao().releaseRecoveryFragments(
+                senderNode, imageId, round, releasedMask, updatedAt, inProgressState,
+            )
+        } ?: 0
+
     override suspend fun claimIncomingRecoveryRound(
         senderNode: Long,
         imageId: Long,
