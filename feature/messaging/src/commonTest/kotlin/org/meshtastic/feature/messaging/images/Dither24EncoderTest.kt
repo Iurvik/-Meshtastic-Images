@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
+/** Byte-level fixtures were generated with the original dither24.html JavaScript encoder. */
 class Dither24EncoderTest {
     @Test
     fun rasterEncoderProducesPacketsAcceptedByReferenceDecoder() {
