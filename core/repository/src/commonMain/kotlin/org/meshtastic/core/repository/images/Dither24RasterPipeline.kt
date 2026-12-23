@@ -139,11 +139,15 @@ object Dither24RasterPipeline {
         val sorted = luminance.copyOf().also { it.sort() }
         val low = sorted[(sorted.size * 0.02).toInt().coerceIn(sorted.indices)]
         val high = sorted[(sorted.size * 0.98).toInt().coerceIn(sorted.indices)]
-        val contrast = if (high > low) 255.0 / (high - low) else 1.0
+        val hasContrastRange = high > low
+        val contrast = if (hasContrastRange) 255.0 / (high - low) else 1.0
+        // A flat image has no percentile range to normalize. Preserve its original
+        // brightness instead of subtracting the same low/high value and turning it black.
+        val normalizationLow = if (hasContrastRange) low else 0f
         for (index in luminance.indices) {
-            red[index] = gammaAdjust(red[index], low, contrast, gamma)
-            green[index] = gammaAdjust(green[index], low, contrast, gamma)
-            blue[index] = gammaAdjust(blue[index], low, contrast, gamma)
+            red[index] = gammaAdjust(red[index], normalizationLow, contrast, gamma)
+            green[index] = gammaAdjust(green[index], normalizationLow, contrast, gamma)
+            blue[index] = gammaAdjust(blue[index], normalizationLow, contrast, gamma)
         }
 
         val yQuantized = IntArray(width * height)
