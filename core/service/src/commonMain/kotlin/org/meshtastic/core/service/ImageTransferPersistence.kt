@@ -28,3 +28,9 @@ internal suspend fun <T> retryImageTransferPersistence(
 /** Only explicit negative SDK receipts make a fragment safe to enqueue again. */
 internal fun isImageFragmentRetryable(receipt: QueueReceipt): Boolean =
     receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched
+
+/** Ambiguous dispatches may already be on air, so they must observe the normal packet pacing interval. */
+internal fun imageFragmentDelayMillis(receipt: QueueReceipt, pacedDelayMillis: Long, retryDelayMillis: Long): Long {
+    require(pacedDelayMillis >= 0 && retryDelayMillis >= 0)
+    return if (isImageFragmentRetryable(receipt)) retryDelayMillis else pacedDelayMillis
+}
