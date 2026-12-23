@@ -6,12 +6,39 @@ package org.meshtastic.core.service
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.sdk.QueueReceipt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class ImageTransferSenderReliabilityTest {
+    @Test
+    fun resumedTransfersAreScheduledBeforeNewImages() {
+        fun transfer(imageId: Long, createdAt: Long, lastDispatch: Long?) = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = imageId,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = true,
+            contactKey = "0!123",
+            createdAt = createdAt,
+            updatedAt = createdAt,
+            lastFragmentAt = createdAt,
+            lastInitialDispatchAt = lastDispatch,
+        )
+
+        val olderNew = transfer(imageId = 1L, createdAt = 10L, lastDispatch = null)
+        val newerResumed = transfer(imageId = 2L, createdAt = 20L, lastDispatch = 15L)
+        val olderResumed = transfer(imageId = 3L, createdAt = 5L, lastDispatch = 12L)
+
+        assertEquals(
+            listOf(olderResumed.imageId, newerResumed.imageId, olderNew.imageId),
+            prioritizeImageTransfersForScheduling(listOf(olderNew, newerResumed, olderResumed)).map { it.imageId },
+        )
+    }
+
     @Test
     fun onlyExplicitNegativeReceiptsPermitFragmentRetry() {
         assertEquals(true, isImageFragmentRetryable(QueueReceipt.Rejected))
