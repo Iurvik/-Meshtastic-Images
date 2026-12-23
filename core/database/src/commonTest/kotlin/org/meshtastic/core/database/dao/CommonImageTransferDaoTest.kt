@@ -8,6 +8,8 @@
  */
 package org.meshtastic.core.database.dao
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
@@ -290,6 +292,30 @@ abstract class CommonImageTransferDaoTest {
         val saved = requireNotNull(dao.getTransfer(123L, 456L))
         assertEquals(2, saved.recoveryRound)
         assertEquals(0b0100, saved.requestedMask)
+    }
+
+    @Test
+    fun concurrentRequestsInSameRecoveryRoundDoNotLoseNewBits() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 4, encodedSize = 12,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+
+        val claimedMasks = listOf(0b0001, 0b0010, 0b0100, 0b1000).mapIndexed { index, mask ->
+            async { dao.claimRecoveryFragments(123L, 456L, 1, mask, 20L + index) }
+        }.awaitAll()
+
+        assertEquals(0b1111, claimedMasks.reduce { left, right -> left or right })
+        assertEquals(4, claimedMasks.sumOf { it.countOneBits() })
+        val saved = requireNotNull(dao.getTransfer(123L, 456L))
+        assertEquals(1, saved.recoveryRound)
+        assertEquals(0b1111, saved.requestedMask)
     }
 
     @Test
