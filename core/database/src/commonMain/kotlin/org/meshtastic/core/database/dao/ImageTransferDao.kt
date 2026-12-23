@@ -180,6 +180,21 @@ interface ImageTransferDao {
         inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
     ): Int
 
+    /** Atomically claims the next recovery round for an active incoming transfer. */
+    @Query(
+        "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 0 " +
+            "AND state = :inProgressState AND recovery_round < :round",
+    )
+    suspend fun claimIncomingRecoveryRound(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        requestedMask: Int,
+        updatedAt: Long,
+        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
+    ): Int
+
     /** Unconditional state setter retained for deterministic DAO setup and migration tests. */
     @Query(
         "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
