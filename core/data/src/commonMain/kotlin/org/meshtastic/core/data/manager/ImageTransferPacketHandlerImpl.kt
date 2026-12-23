@@ -35,6 +35,7 @@ import org.meshtastic.core.repository.images.ImageTransferProtocol
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
+import org.meshtastic.sdk.PacedMessageHandle
 
 /** Persists validated incoming image fragments without involving the text-message repository. */
 @SingleIn(AppScope::class)
