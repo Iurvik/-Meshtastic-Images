@@ -1,0 +1,102 @@
+/*
+ * Copyright (c) 2026 Meshtastic LLC
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+package org.meshtastic.core.data.manager
+
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.SingleIn
+import org.meshtastic.core.common.util.nowMillis
+import org.meshtastic.core.database.DatabaseProvider
+import org.meshtastic.core.database.entity.ImageTransferEntity
+import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.repository.ImageTransferQueueRepository
+import org.meshtastic.core.repository.NodeManager
+import kotlin.random.Random
+
+/** Validates codec output and atomically stores a complete outgoing transfer in the active device database. */
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
+class ImageTransferQueueRepositoryImpl(
+    private val databaseProvider: DatabaseProvider,
+    private val nodeManager: NodeManager,
+) : ImageTransferQueueRepository {
+
+    override suspend fun enqueue(contactKey: String, encodedFragments: List<ByteArray>): Long {
+        require(contactKey.isNotBlank()) { "A conversation is required" }
+        require(encodedFragments.size in 1..MAX_FRAGMENT_COUNT) { "Image must contain 1–16 fragments" }
+        encodedFragments.forEachIndexed { index, bytes ->
+            require(bytes.size in MIN_FRAGMENT_SIZE..MAX_FRAGMENT_SIZE) { "Invalid codec fragment size at $index" }
+            require((bytes[0].toInt() and 0x0F) == index) { "Codec fragment index mismatch at $index" }
+        }
+        val encodedSize = encodedFragments.sumOf { it.size }
+        require(encodedSize in 1..MAX_ENCODED_SIZE) { "Encoded image is too large" }
+        val localNode = requireNotNull(nodeManager.myNodeNum.value) { "Local node identity is not ready" }
+        val senderNode = localNode.toLong() and UINT32_MAX
+        val now = nowMillis
+        val imageCrc32 = crc32(encodedFragments)
+        val dao = requireNotNull(databaseProvider.withReadDb { it.imageTransferDao() })
+        var imageId: Long? = null
+        repeat(IMAGE_ID_ATTEMPTS) {
+            if (imageId == null) {
+                val candidate = Random.nextLong(1L, UINT32_MAX + 1L)
+                if (dao.getTransfer(senderNode, candidate) == null) imageId = candidate
+            }
+        }
+        val id = requireNotNull(imageId) { "Could not allocate a unique image ID" }
+        val transfer = ImageTransferEntity(
+            senderNode = senderNode,
+            imageId = id,
+            fragmentCount = encodedFragments.size,
+            encodedSize = encodedSize,
+            imageCrc32 = imageCrc32,
+            isOutgoing = true,
+            contactKey = contactKey,
+            createdAt = now,
+            updatedAt = now,
+            lastFragmentAt = now,
+        )
+        val fragments = encodedFragments.mapIndexed { index, bytes ->
+            ImageTransferFragmentEntity(
+                senderNode = senderNode,
+                imageId = id,
+                fragmentIndex = index,
+                fragmentData = bytes.copyOf(),
+                status = ImageTransferFragmentEntity.STATUS_PENDING,
+                updatedAt = now,
+            )
+        }
+        check(databaseProvider.withDb { db -> db.imageTransferDao().insertOutgoingTransfer(transfer, fragments) } != null) {
+            "No active database is available for image transfer"
+        }
+        return id
+    }
+
+    private fun crc32(fragments: List<ByteArray>): Long {
+        var crc = 0xFFFF_FFFFL
+        fragments.forEach { bytes ->
+            bytes.forEach { byte ->
+                crc = crc xor (byte.toLong() and 0xFFL)
+                repeat(8) {
+                    crc = if ((crc and 1L) != 0L) (crc ushr 1) xor CRC32_POLYNOMIAL else crc ushr 1
+                }
+            }
+        }
+        return crc xor 0xFFFF_FFFFL
+    }
+
+    private companion object {
+        const val MAX_FRAGMENT_COUNT = 16
+        const val MIN_FRAGMENT_SIZE = 3
+        const val MAX_FRAGMENT_SIZE = 192
+        const val MAX_ENCODED_SIZE = MAX_FRAGMENT_COUNT * MAX_FRAGMENT_SIZE
+        const val IMAGE_ID_ATTEMPTS = 16
+        const val UINT32_MAX = 0xFFFF_FFFFL
+        const val CRC32_POLYNOMIAL = 0xEDB88320L
+    }
+}

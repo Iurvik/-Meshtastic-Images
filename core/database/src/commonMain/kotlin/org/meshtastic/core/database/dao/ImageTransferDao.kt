@@ -23,6 +23,21 @@ interface ImageTransferDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTransfer(transfer: ImageTransferEntity)
 
+    /** Inserts an outgoing transfer and every immutable fragment as one durable outbox transaction. */
+    @Transaction
+    suspend fun insertOutgoingTransfer(
+        transfer: ImageTransferEntity,
+        fragments: List<ImageTransferFragmentEntity>,
+    ) {
+        require(transfer.isOutgoing) { "Outgoing transfer required" }
+        require(fragments.size == transfer.fragmentCount) { "Fragment count mismatch" }
+        insertTransfer(transfer)
+        val inserted = insertFragmentsIgnore(fragments)
+        check(inserted.size == fragments.size && inserted.all { it != -1L }) {
+            "Could not persist every outgoing image fragment"
+        }
+    }
+
     @Update
     suspend fun updateTransfer(transfer: ImageTransferEntity)
 
