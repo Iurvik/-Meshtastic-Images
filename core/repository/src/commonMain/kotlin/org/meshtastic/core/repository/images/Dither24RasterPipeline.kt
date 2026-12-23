@@ -185,7 +185,7 @@ object Dither24RasterPipeline {
     }
 
     private fun gammaAdjust(value: Float, low: Float, contrast: Double, gamma: Double): Float {
-        val normalized = (((value - low) * contrast).coerceIn(0.0, 255.0) / 255.0)
+        val normalized = (((value.toDouble() - low.toDouble()) * contrast).coerceIn(0.0, 255.0) / 255.0)
         return (255.0 * normalized.pow(gamma)).toFloat()
     }
 
