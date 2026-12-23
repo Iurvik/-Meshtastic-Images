@@ -24,6 +24,7 @@ import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.repository.ImageTransferSender
 import org.meshtastic.core.repository.NodeManager
@@ -226,6 +227,7 @@ class ImageTransferSenderImpl(
             .also {
                 it.from = nodeNum
                 it.to = NodeAddress.NODENUM_BROADCAST
+                it.channel = ContactKey(transfer.contactKey).channel
                 it.id = client.nextPacketId().raw
                 it.want_ack = false
                 it.hop_limit = hopLimit

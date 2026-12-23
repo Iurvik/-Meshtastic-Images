@@ -15,6 +15,8 @@ import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.model.ContactKey
+import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.repository.ImageTransferQueueRepository
 import org.meshtastic.core.repository.NodeManager
 import kotlin.random.Random
@@ -29,6 +31,7 @@ class ImageTransferQueueRepositoryImpl(
 
     override suspend fun enqueue(contactKey: String, encodedFragments: List<ByteArray>): Long {
         require(contactKey.isNotBlank()) { "A conversation is required" }
+        imageTransferChannel(contactKey)
         require(encodedFragments.size in 1..MAX_FRAGMENT_COUNT) { "Image must contain 1–16 fragments" }
         encodedFragments.forEachIndexed { index, bytes ->
             require(bytes.size in MIN_FRAGMENT_SIZE..MAX_FRAGMENT_SIZE) { "Invalid codec fragment size at $index" }
@@ -94,4 +97,16 @@ class ImageTransferQueueRepositoryImpl(
         const val UINT32_MAX = 0xFFFF_FFFFL
         const val CRC32_POLYNOMIAL = 0xEDB88320L
     }
+}
+
+/** Image v1 is broadcast-only; retain the selected channel so receivers file it in the same conversation. */
+internal fun imageTransferChannel(contactKey: String): Int {
+    val key = ContactKey(contactKey)
+    require(!key.isRetired) { "Cannot send images to a retired conversation" }
+    require(key.address == NodeAddress.Broadcast) {
+        "Image transfer currently supports broadcast channel conversations only"
+    }
+    val channel = key.channelOrNull
+    require(channel != null && channel in 0..7) { "A valid broadcast channel is required" }
+    return channel
 }
