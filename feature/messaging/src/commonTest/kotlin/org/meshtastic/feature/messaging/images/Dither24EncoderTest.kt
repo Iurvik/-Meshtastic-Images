@@ -30,6 +30,11 @@ class Dither24EncoderTest {
         )
 
         assertEquals(5, packets.size)
+        assertEquals(
+            listOf(81 to 2297109552L, 73 to 246226290L, 90 to 2614406888L, 80 to 3123765185L, 155 to 2331867723L),
+            packets.map { it.size to packetCrc32(it) },
+            "Raster packets must match the reference JavaScript encoder byte-for-byte",
+        )
         packets.forEach { packet ->
             assertEquals(Dither24Codec.Mode.RASTER, Dither24Codec.decodePacket(packet).mode)
         }
@@ -69,6 +74,11 @@ class Dither24EncoderTest {
         )
 
         assertEquals(5, packets.size)
+        assertEquals(
+            listOf(21 to 2203425169L, 16 to 546186626L, 17 to 349251140L, 17 to 1408320748L, 24 to 4152177949L),
+            packets.map { it.size to packetCrc32(it) },
+            "Vector packets must match the reference JavaScript encoder byte-for-byte",
+        )
         packets.forEach { packet ->
             assertEquals(Dither24Codec.Mode.VECTOR, Dither24Codec.decodePacket(packet).mode)
         }
@@ -77,5 +87,15 @@ class Dither24EncoderTest {
         assertContentEquals(source.chromaBlue, decoded.chromaBlue)
         assertContentEquals(source.chromaRed, decoded.chromaRed)
         assertContentEquals(source.toneValues, decoded.toneValues)
+    }
+    private fun packetCrc32(bytes: ByteArray): Long {
+        var crc = 0xFFFF_FFFFL
+        bytes.forEach { byte ->
+            crc = crc xor (byte.toInt() and 0xFF).toLong()
+            repeat(8) {
+                crc = if ((crc and 1L) != 0L) (crc ushr 1) xor 0xEDB8_8320L else crc ushr 1
+            }
+        }
+        return crc xor 0xFFFF_FFFFL
     }
 }
