@@ -394,7 +394,7 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(0b1111, dao.getTransfer(123L, 456L)?.requestedMask)
 
         // A stale cleanup from round one must not clear any bits claimed in round two.
-        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 2, 0b0010, 23L).let { 0 })
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 2, 0b0010, 23L))
         assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 1, 0b1111, 24L))
         assertEquals(0b0010, dao.getTransfer(123L, 456L)?.requestedMask)
         assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
