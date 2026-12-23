@@ -125,6 +125,15 @@ class ImageTransferPacketHandlerImpl(
         }
         if (fragments.size != indices.size) return
 
+        val session = radioInterfaceService.activeSession.value ?: return
+        if (!radioInterfaceService.isSessionActive(session)) return
+        val client = radioInterfaceService.clientForSession(session) ?: return
+        val channel = try {
+            ContactKey(transfer.contactKey).channel
+        } catch (exception: IllegalArgumentException) {
+            Logger.w(exception) { "Cannot resolve channel for image recovery ${request.imageId}" }
+            return
+        }
         val claimed = databaseProvider.withDb { db ->
             db.imageTransferDao().claimRecoveryRound(
                 senderNode = senderNode,
@@ -136,15 +145,6 @@ class ImageTransferPacketHandlerImpl(
         } ?: 0
         if (claimed == 0) return
 
-        val session = radioInterfaceService.activeSession.value ?: return
-        if (!radioInterfaceService.isSessionActive(session)) return
-        val client = radioInterfaceService.clientForSession(session) ?: return
-        val channel = try {
-            ContactKey(transfer.contactKey).channel
-        } catch (exception: IllegalArgumentException) {
-            Logger.w(exception) { "Cannot resolve channel for image recovery ${request.imageId}" }
-            return
-        }
         val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
             ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
 
