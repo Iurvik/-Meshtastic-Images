@@ -95,6 +95,13 @@ class Dither24RendererTest {
 
         assertEquals(24, redAt(20 * 8, 15 * 8))
         assertEquals(216, redAt(2 * 8, 2 * 8))
+        assertTrue(
+            (0 until rendered.width * rendered.height).any { index ->
+                val value = rendered.pixels[index * 4].toInt() and 0xFF
+                value in 25..215
+            },
+            "Contour edges should contain partially covered antialiased pixels",
+        )
     }
 
     @Test
