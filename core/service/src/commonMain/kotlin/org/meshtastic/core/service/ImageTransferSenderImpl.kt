@@ -143,7 +143,7 @@ class ImageTransferSenderImpl(
                 }
                 continue
             }
-            val packet = buildPacket(client, nodeNum, payload)
+            val packet = buildPacket(client, nodeNum, payload, ContactKey(transfer.contactKey).channel)
             val handle = try {
                 radioInterfaceService.sendPaced(session, packet)
             } catch (cancelled: CancellationException) {
@@ -214,7 +214,7 @@ class ImageTransferSenderImpl(
             false
         }
 
-    private fun buildPacket(client: RadioClient, nodeNum: Int, payload: ByteArray): MeshPacket {
+    private fun buildPacket(client: RadioClient, nodeNum: Int, payload: ByteArray, channel: Int): MeshPacket {
         val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
             ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
         val data = Data.Builder()
@@ -227,7 +227,7 @@ class ImageTransferSenderImpl(
             .also {
                 it.from = nodeNum
                 it.to = NodeAddress.NODENUM_BROADCAST
-                it.channel = ContactKey(transfer.contactKey).channel
+                it.channel = channel
                 it.id = client.nextPacketId().raw
                 it.want_ack = false
                 it.hop_limit = hopLimit
