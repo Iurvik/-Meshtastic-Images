@@ -129,27 +129,35 @@ class ImageTransferPacketHandlerImpl(
     private fun scheduleIncomingRecovery(senderNode: Long, imageId: Long, observedAt: Long) {
         scope.handledLaunch {
             delay(RECOVERY_QUIET_PERIOD_MILLIS)
-            val initial = databaseProvider.withReadDb { db ->
-                db.imageTransferDao().getTransfer(senderNode, imageId)
+            val initial = retryIncomingImagePersistence {
+                databaseProvider.withReadDb { db ->
+                    db.imageTransferDao().getTransfer(senderNode, imageId)
+                }
             } ?: return@handledLaunch
             if (initial.isOutgoing || initial.state != ImageTransferEntity.STATE_IN_PROGRESS ||
                 initial.lastFragmentAt != observedAt || initial.recoveryRound >= MAX_RECOVERY_ROUNDS
             ) return@handledLaunch
-            val initialFragments = databaseProvider.withReadDb { db ->
-                db.imageTransferDao().getFragments(senderNode, imageId)
+            val initialFragments = retryIncomingImagePersistence {
+                databaseProvider.withReadDb { db ->
+                    db.imageTransferDao().getFragments(senderNode, imageId)
+                }
             }
             val initialMask = imageMissingFragmentMask(initial.fragmentCount, initialFragments.map { it.fragmentIndex })
             if (initialMask == 0) return@handledLaunch
 
             delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
-            val current = databaseProvider.withReadDb { db ->
-                db.imageTransferDao().getTransfer(senderNode, imageId)
+            val current = retryIncomingImagePersistence {
+                databaseProvider.withReadDb { db ->
+                    db.imageTransferDao().getTransfer(senderNode, imageId)
+                }
             } ?: return@handledLaunch
             if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
                 current.lastFragmentAt != observedAt || current.recoveryRound >= MAX_RECOVERY_ROUNDS
             ) return@handledLaunch
-            val currentFragments = databaseProvider.withReadDb { db ->
-                db.imageTransferDao().getFragments(senderNode, imageId)
+            val currentFragments = retryIncomingImagePersistence {
+                databaseProvider.withReadDb { db ->
+                    db.imageTransferDao().getFragments(senderNode, imageId)
+                }
             }
             val locallyMissingMask = imageMissingFragmentMask(
                 current.fragmentCount,
@@ -263,8 +271,10 @@ class ImageTransferPacketHandlerImpl(
         val senderNode = nodeNum.toLong() and UINT32_MAX
         if (request.targetSenderNode != senderNode) return
 
-        val transfer = databaseProvider.withReadDb { db ->
-            db.imageTransferDao().getTransfer(senderNode, request.imageId)
+        val transfer = retryIncomingImagePersistence {
+            databaseProvider.withReadDb { db ->
+                db.imageTransferDao().getTransfer(senderNode, request.imageId)
+            }
         } ?: return
         if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
             transfer.imageCrc32 != request.imageCrc32 || transfer.fragmentCount != request.fragmentCount
@@ -293,8 +303,10 @@ class ImageTransferPacketHandlerImpl(
         if (newlyRequestedMask == 0) return
 
         val indices = imageRecoveryFragmentIndices(newlyRequestedMask, request.fragmentCount)
-        val fragments = databaseProvider.withReadDb { db ->
-            indices.mapNotNull { index -> db.imageTransferDao().getFragment(senderNode, request.imageId, index) }
+        val fragments = retryIncomingImagePersistence {
+            databaseProvider.withReadDb { db ->
+                indices.mapNotNull { index -> db.imageTransferDao().getFragment(senderNode, request.imageId, index) }
+            }
         }
         if (fragments.size != indices.size) return
 
