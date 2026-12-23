@@ -4,6 +4,8 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.sqrt
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -134,14 +136,27 @@ object Dither24Renderer {
         fun midpoint(a: Dither24Decoder.Point, b: Dither24Decoder.Point) =
             ((a.x + b.x) * 0.5 * scale) to ((a.y + b.y) * 0.5 * scale)
 
-        val out = ArrayList<Pair<Double, Double>>(points.size * 6)
+        val out = ArrayList<Pair<Double, Double>>(points.size * 8)
         var start = midpoint(points.last(), points.first())
         out += start
         for (i in points.indices) {
             val control = points[i].x * scale.toDouble() to points[i].y * scale.toDouble()
             val end = midpoint(points[i], points[(i + 1) % points.size])
-            for (step in 1..6) {
-                val t = step / 6.0
+            val chordX = end.first - start.first
+            val chordY = end.second - start.second
+            val chordLength = hypot(chordX, chordY)
+            val controlDistance = if (chordLength > 1e-9) {
+                abs(chordX * (start.second - control.second) - (start.first - control.first) * chordY) /
+                    chordLength
+            } else {
+                hypot(control.first - start.first, control.second - start.second)
+            }
+            // A quadratic Bezier deviates from its chord by at most half the
+            // control-point distance; subdivide until the error is <= 0.125 px.
+            val maxDeviation = controlDistance * 0.5
+            val segments = ceil(sqrt(maxDeviation / 0.125)).toInt().coerceIn(1, 128)
+            for (step in 1..segments) {
+                val t = step.toDouble() / segments
                 val u = 1.0 - t
                 out += (u * u * start.first + 2 * u * t * control.first + t * t * end.first) to
                     (u * u * start.second + 2 * u * t * control.second + t * t * end.second)
