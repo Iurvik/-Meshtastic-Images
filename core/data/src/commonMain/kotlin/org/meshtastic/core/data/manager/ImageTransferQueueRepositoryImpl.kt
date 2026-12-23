@@ -40,41 +40,36 @@ class ImageTransferQueueRepositoryImpl(
         val senderNode = localNode.toLong() and UINT32_MAX
         val now = nowMillis
         val imageCrc32 = crc32(encodedFragments)
-        val dao = requireNotNull(databaseProvider.withReadDb { it.imageTransferDao() })
-        var imageId: Long? = null
         repeat(IMAGE_ID_ATTEMPTS) {
-            if (imageId == null) {
-                val candidate = Random.nextLong(1L, UINT32_MAX + 1L)
-                if (dao.getTransfer(senderNode, candidate) == null) imageId = candidate
-            }
-        }
-        val id = requireNotNull(imageId) { "Could not allocate a unique image ID" }
-        val transfer = ImageTransferEntity(
-            senderNode = senderNode,
-            imageId = id,
-            fragmentCount = encodedFragments.size,
-            encodedSize = encodedSize,
-            imageCrc32 = imageCrc32,
-            isOutgoing = true,
-            contactKey = contactKey,
-            createdAt = now,
-            updatedAt = now,
-            lastFragmentAt = now,
-        )
-        val fragments = encodedFragments.mapIndexed { index, bytes ->
-            ImageTransferFragmentEntity(
+            val candidate = Random.nextLong(1L, UINT32_MAX + 1L)
+            val transfer = ImageTransferEntity(
                 senderNode = senderNode,
-                imageId = id,
-                fragmentIndex = index,
-                fragmentData = bytes.copyOf(),
-                status = ImageTransferFragmentEntity.STATUS_PENDING,
+                imageId = candidate,
+                fragmentCount = encodedFragments.size,
+                encodedSize = encodedSize,
+                imageCrc32 = imageCrc32,
+                isOutgoing = true,
+                contactKey = contactKey,
+                createdAt = now,
                 updatedAt = now,
+                lastFragmentAt = now,
             )
+            val fragments = encodedFragments.mapIndexed { index, bytes ->
+                ImageTransferFragmentEntity(
+                    senderNode = senderNode,
+                    imageId = candidate,
+                    fragmentIndex = index,
+                    fragmentData = bytes.copyOf(),
+                    status = ImageTransferFragmentEntity.STATUS_PENDING,
+                    updatedAt = now,
+                )
+            }
+            val inserted = databaseProvider.withDb { db ->
+                db.imageTransferDao().insertOutgoingTransfer(transfer, fragments)
+            } ?: error("No active database is available for image transfer")
+            if (inserted) return candidate
         }
-        check(databaseProvider.withDb { db -> db.imageTransferDao().insertOutgoingTransfer(transfer, fragments) } != null) {
-            "No active database is available for image transfer"
-        }
-        return id
+        error("Could not allocate a unique image ID")
     }
 
     private fun crc32(fragments: List<ByteArray>): Long {
