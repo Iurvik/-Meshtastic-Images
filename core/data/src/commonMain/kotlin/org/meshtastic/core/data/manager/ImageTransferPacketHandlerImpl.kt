@@ -234,12 +234,6 @@ class ImageTransferPacketHandlerImpl(
             transfer.imageCrc32 != request.imageCrc32 || transfer.fragmentCount != request.fragmentCount
         ) return
 
-        val indices = imageRecoveryFragmentIndices(request.missingMask, request.fragmentCount)
-        val fragments = databaseProvider.withReadDb { db ->
-            indices.mapNotNull { index -> db.imageTransferDao().getFragment(senderNode, request.imageId, index) }
-        }
-        if (fragments.size != indices.size) return
-
         val session = radioInterfaceService.activeSession.value ?: return
         if (!radioInterfaceService.isSessionActive(session)) return
         val client = radioInterfaceService.clientForSession(session) ?: return
@@ -249,8 +243,8 @@ class ImageTransferPacketHandlerImpl(
             Logger.w(exception) { "Cannot resolve channel for image recovery ${request.imageId}" }
             return
         }
-        val claimed = databaseProvider.withDb { db ->
-            db.imageTransferDao().claimRecoveryRound(
+        val newlyRequestedMask = databaseProvider.withDb { db ->
+            db.imageTransferDao().claimRecoveryFragments(
                 senderNode = senderNode,
                 imageId = request.imageId,
                 round = request.round,
@@ -258,7 +252,13 @@ class ImageTransferPacketHandlerImpl(
                 updatedAt = nowMillis,
             )
         } ?: 0
-        if (claimed == 0) return
+        if (newlyRequestedMask == 0) return
+
+        val indices = imageRecoveryFragmentIndices(newlyRequestedMask, request.fragmentCount)
+        val fragments = databaseProvider.withReadDb { db ->
+            indices.mapNotNull { index -> db.imageTransferDao().getFragment(senderNode, request.imageId, index) }
+        }
+        if (fragments.size != indices.size) return
 
         val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
             ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT

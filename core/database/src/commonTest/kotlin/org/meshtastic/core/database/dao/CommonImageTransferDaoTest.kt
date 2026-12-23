@@ -269,6 +269,30 @@ abstract class CommonImageTransferDaoTest {
 
 
     @Test
+    fun sameRecoveryRoundUnionsOnlyNewFragmentRequests() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 4, encodedSize = 12,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 1, 0b0010, 20L))
+        assertEquals(0b1000, dao.claimRecoveryFragments(123L, 456L, 1, 0b1010, 21L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 1, 0b0010, 22L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 0, 0b0001, 23L))
+        assertEquals(0b0100, dao.claimRecoveryFragments(123L, 456L, 2, 0b0100, 24L))
+
+        val saved = requireNotNull(dao.getTransfer(123L, 456L))
+        assertEquals(2, saved.recoveryRound)
+        assertEquals(0b0100, saved.requestedMask)
+    }
+
+    @Test
     fun recoveryRoundCanBeClaimedOnlyOnceAndOnlyForOutgoingActiveTransfer() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db

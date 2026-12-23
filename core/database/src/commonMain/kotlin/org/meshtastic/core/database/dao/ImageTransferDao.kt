@@ -180,6 +180,37 @@ interface ImageTransferDao {
         inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
     ): Int
 
+    /**
+     * Atomically unions requested fragments within a recovery round and returns only newly requested bits.
+     * A newer round starts a fresh mask; duplicate or older requests return zero.
+     */
+    @Transaction
+    suspend fun claimRecoveryFragments(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        requestedMask: Int,
+        updatedAt: Long,
+    ): Int {
+        val transfer = getTransfer(senderNode, imageId) ?: return 0
+        if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+            round < transfer.recoveryRound
+        ) return 0
+
+        val previousMask = if (round == transfer.recoveryRound) transfer.requestedMask else 0
+        val newMask = requestedMask and previousMask.inv()
+        if (newMask == 0) return 0
+
+        updateTransfer(
+            transfer.copy(
+                recoveryRound = round,
+                requestedMask = previousMask or requestedMask,
+                updatedAt = maxOf(transfer.updatedAt, updatedAt),
+            ),
+        )
+        return newMask
+    }
+
     /** Atomically claims the next recovery round for an active incoming transfer. */
     @Query(
         "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
