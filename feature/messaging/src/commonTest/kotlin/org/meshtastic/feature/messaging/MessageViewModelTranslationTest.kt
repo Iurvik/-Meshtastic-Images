@@ -38,6 +38,7 @@ import org.meshtastic.core.model.ContactSettings
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.MessageStatus
 import org.meshtastic.core.repository.ActiveConversationTracker
+import org.meshtastic.core.repository.ImageTransferQueueRepository
 import org.meshtastic.core.repository.ConnectionStateProvider
 import org.meshtastic.core.repository.CustomEmojiPrefs
 import org.meshtastic.core.repository.HomoglyphPrefs
@@ -195,6 +196,7 @@ class MessageViewModelTranslationTest {
                 messagingController = messagingController,
                 packetRepository = packetRepository,
                 imageRepository = imageRepository,
+                imageTransferQueueRepository = mock<ImageTransferQueueRepository>(MockMode.autofill),
                 sendMessageUseCase = sendMessageUseCase,
                 customEmojiPrefs = customEmojiPrefs,
                 homoglyphEncodingPrefs = homoglyphPrefs,
