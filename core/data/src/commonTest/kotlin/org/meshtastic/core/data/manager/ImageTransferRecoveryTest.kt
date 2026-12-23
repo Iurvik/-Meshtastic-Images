@@ -40,4 +40,29 @@ class ImageTransferRecoveryTest {
         assertFailsWith<IllegalArgumentException> { imageMissingFragmentMask(17, emptyList()) }
     }
 
+
+    @Test
+    fun peerRequestCoveringAllMissingFragmentsSuppressesLocalRequest() {
+        assertEquals(0, remainingRecoveryMask(localMissingMask = 0b1010, observedMask = 0b1010, fragmentCount = 4))
+    }
+
+    @Test
+    fun peerRequestCoveringSomeMissingFragmentsLeavesOnlyUncoveredBits() {
+        assertEquals(0b1000, remainingRecoveryMask(localMissingMask = 0b1010, observedMask = 0b0010, fragmentCount = 4))
+    }
+
+    @Test
+    fun peerRequestForUnneededFragmentsDoesNotChangeLocalMask() {
+        assertEquals(0b0101, remainingRecoveryMask(localMissingMask = 0b0101, observedMask = 0b1010, fragmentCount = 4))
+    }
+
+    @Test
+    fun recoveryMaskSuppressionRejectsBitsOutsideTransfer() {
+        assertFailsWith<IllegalArgumentException> {
+            remainingRecoveryMask(localMissingMask = 0b1000, observedMask = 0, fragmentCount = 3)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            remainingRecoveryMask(localMissingMask = 1, observedMask = 0b1000, fragmentCount = 3)
+        }
+    }
 }
