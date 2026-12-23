@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import okio.ByteString.Companion.toByteString
+import org.meshtastic.core.common.di.ApplicationCoroutineScope
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.entity.ImageTransferEntity
@@ -64,12 +65,14 @@ class ImageTransferSenderImpl(
     private val radioInterfaceService: RadioInterfaceService,
     private val nodeManager: NodeManager,
     private val imageTransferPacketPacer: ImageTransferPacketPacer,
+    applicationCoroutineScope: ApplicationCoroutineScope,
 ) : ImageTransferSender {
 
-    private lateinit var persistenceQueue: ImageTransferPersistenceQueue
+    // Persistence must survive orchestrator/service stop-start cycles. The app scope is process-wide;
+    // radio workers remain owned by the per-start scope passed to start().
+    private val persistenceQueue = ImageTransferPersistenceQueue(applicationCoroutineScope)
 
     override fun start(scope: CoroutineScope) {
-        persistenceQueue = ImageTransferPersistenceQueue(scope)
         scope.launch {
             radioInterfaceService.activeSession.collectLatest { session ->
                 if (session != null) {
