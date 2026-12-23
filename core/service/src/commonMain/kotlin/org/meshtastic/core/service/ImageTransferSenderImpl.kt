@@ -180,7 +180,8 @@ class ImageTransferSenderImpl(
                         retryImageTransferPersistence { persistDispatch(transfer, fragment, nowMillis) }
                     }
                 }
-                delay(RETRY_DELAY_MILLIS)
+                val pacedDelay = Random.nextLong(MIN_PACKET_INTERVAL_MILLIS, MAX_PACKET_INTERVAL_MILLIS + 1)
+                delay(imageFragmentDelayMillis(receipt, pacedDelay, RETRY_DELAY_MILLIS))
                 continue
             }
 
