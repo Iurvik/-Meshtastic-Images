@@ -67,6 +67,37 @@ class Dither24RendererTest {
     }
 
     @Test
+    fun rendersSmoothedVectorContourInsideItsLayer() {
+        val image = Dither24Decoder.VectorImage(
+            gridWidth = 64,
+            gridHeight = 48,
+            cellSize = 16,
+            toneValues = intArrayOf(24, 88, 152, 216),
+            layers = listOf(
+                listOf(
+                    listOf(
+                        Dither24Decoder.Point(10, 10),
+                        Dither24Decoder.Point(30, 10),
+                        Dither24Decoder.Point(20, 30),
+                    ),
+                ),
+                emptyList(),
+                emptyList(),
+            ),
+            chromaBlue = IntArray(12) { 7 },
+            chromaRed = IntArray(12) { 7 },
+            missingRows = 0,
+            receivedRows = BooleanArray(3) { true },
+        )
+
+        val rendered = Dither24Renderer.renderVector(image)
+        fun redAt(x: Int, y: Int) = rendered.pixels[(y * rendered.width + x) * 4].toInt() and 0xFF
+
+        assertEquals(24, redAt(20 * 8, 15 * 8))
+        assertEquals(216, redAt(2 * 8, 2 * 8))
+    }
+
+    @Test
     fun rejectsInvalidSaturation() {
         val image = Dither24Decoder.RasterImage(
             width = 8,
