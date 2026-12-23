@@ -593,7 +593,7 @@ fun MessageScreen(
                                 viewModel.sendImage(contactKey, image.packets) { imageId ->
                                     preparedImage = null
                                     selectedImageUri = null
-                                    showToast("Зображення додано до черги (#$imageId)")
+                                    coroutineScope.launch { showToast("Зображення додано до черги (#$imageId)") }
                                 }
                             } else {
                                 val messageText = messageInputState.text.toString().trim { it.isWhitespace() }
