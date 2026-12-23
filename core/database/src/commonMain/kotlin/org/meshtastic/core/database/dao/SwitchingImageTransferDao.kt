@@ -43,6 +43,40 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
     override suspend fun getTransfersByState(state: String): List<ImageTransferEntity> =
         dbManager.withReadDb { it.imageTransferDao().getTransfersByState(state) }
 
+    override suspend fun getOutgoingTransfersInProgress(state: String): List<ImageTransferEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getOutgoingTransfersInProgress(state) }
+
+    override suspend fun getPendingOutgoingFragments(
+        senderNode: Long,
+        imageId: Long,
+        status: String,
+    ): List<ImageTransferFragmentEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getPendingOutgoingFragments(senderNode, imageId, status) }
+
+    override suspend fun recordFragmentQueueReceipt(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        queueReceipt: String?,
+        updatedAt: Long,
+    ): Int =
+        dbManager.withDb {
+            it.imageTransferDao().recordFragmentQueueReceipt(
+                senderNode, imageId, fragmentIndex, queueReceipt, updatedAt,
+            )
+        } ?: 0
+
+    override suspend fun setFragmentStatus(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        status: String,
+        updatedAt: Long,
+    ): Int =
+        dbManager.withDb {
+            it.imageTransferDao().setFragmentStatus(senderNode, imageId, fragmentIndex, status, updatedAt)
+        } ?: 0
+
     override suspend fun getExpiredTransfers(cutoff: Long): List<ImageTransferEntity> =
         dbManager.withReadDb { it.imageTransferDao().getExpiredTransfers(cutoff) }
 
