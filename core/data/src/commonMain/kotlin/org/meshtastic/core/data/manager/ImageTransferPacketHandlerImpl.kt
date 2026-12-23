@@ -196,7 +196,7 @@ class ImageTransferPacketHandlerImpl(
         val request = try {
             ImageTransferProtocol.decodeRecoveryRequest(payload)
         } catch (exception: IllegalArgumentException) {
-            Logger.w(exception) { "Dropping malformed image recovery request from ${packet.from}" }
+            Logger.w(exception) { "Dropping malformed image recovery request" }
             return
         }
         val nodeNum = nodeManager.myNodeNum.value ?: return
