@@ -238,6 +238,39 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
     }
 
     @Test
+    fun addressBoundWriteUsesItsDatabaseAfterActiveTransportSwitch() = runTest(testDispatcher) {
+        val (dbA, dbB) = setupTwoDatabases()
+        assertEquals(dbB, manager.currentDb.value)
+
+        var usedDatabase: MeshtasticDatabase? = null
+        manager.withDbForAddress("addrA") { db -> usedDatabase = db }
+
+        assertEquals(dbA, usedDatabase, "deferred write must follow addrA, not the currently active addrB")
+        assertEquals(dbB, manager.currentDb.value, "address-bound persistence must not switch the UI's active DB")
+        val (writers, waiters) = manager.debugWriterCounts()
+        assertEquals(0, writers)
+        assertEquals(0, waiters)
+    }
+
+    @Test
+    fun addressBoundWriteResolvesCommittedMergeDestination() = runTest(testDispatcher) {
+        val (canonicalDb, _) = setupTwoDatabases()
+
+        // The active transport is addrB, whose database was merged into addrA's canonical database.
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        assertEquals(canonicalDb, manager.currentDb.value)
+
+        var usedDatabase: MeshtasticDatabase? = null
+        manager.withDbForAddress("addrB") { db -> usedDatabase = db }
+
+        assertEquals(canonicalDb, usedDatabase, "writes queued for addrB must follow its committed canonical route")
+        assertFalse(manager.debugWriterGateArmed())
+        val (writers, waiters) = manager.debugWriterCounts()
+        assertEquals(0, writers)
+        assertEquals(0, waiters)
+    }
+
+    @Test
     fun closedPoolFailureAfterSwitchDoesNotReplayCallback() =
         runTest(testDispatcher) { assertClosedPoolFailureIsNotReplayedAfterSwitch() }
 
