@@ -40,6 +40,50 @@ interface ImageTransferDao {
     )
     suspend fun getTransfersByState(state: String): List<ImageTransferEntity>
 
+    @Query(
+        "SELECT * FROM image_transfer WHERE is_outgoing = 1 AND state = :state " +
+            "ORDER BY created_at ASC, sender_node ASC, image_id ASC",
+    )
+    suspend fun getOutgoingTransfersInProgress(
+        state: String = ImageTransferEntity.STATE_IN_PROGRESS,
+    ): List<ImageTransferEntity>
+
+    @Query(
+        "SELECT * FROM image_transfer_fragment " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND status = :status " +
+            "ORDER BY fragment_index ASC",
+    )
+    suspend fun getPendingOutgoingFragments(
+        senderNode: Long,
+        imageId: Long,
+        status: String = ImageTransferFragmentEntity.STATUS_PENDING,
+    ): List<ImageTransferFragmentEntity>
+
+    @Query(
+        "UPDATE image_transfer_fragment SET queue_receipt = :queueReceipt, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND fragment_index = :fragmentIndex",
+    )
+    suspend fun recordFragmentQueueReceipt(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        queueReceipt: String?,
+        updatedAt: Long,
+    ): Int
+
+    @Query(
+        "UPDATE image_transfer_fragment SET status = :status, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND fragment_index = :fragmentIndex",
+    )
+    suspend fun setFragmentStatus(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        status: String,
+        updatedAt: Long,
+    ): Int
+
+
     @Query("SELECT * FROM image_transfer WHERE updated_at < :cutoff")
     suspend fun getExpiredTransfers(cutoff: Long): List<ImageTransferEntity>
 
