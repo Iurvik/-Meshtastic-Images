@@ -140,8 +140,9 @@ import org.meshtastic.feature.messaging.component.QuickChatRow
 import org.meshtastic.feature.messaging.component.ReplySnippet
 import org.meshtastic.feature.messaging.component.ScrollToBottomFab
 import org.meshtastic.feature.messaging.component.TranslationModelDownloadDialog
-import org.meshtastic.feature.messaging.images.ImageEncoder
-import org.meshtastic.feature.messaging.images.rememberImageDecoder
+import org.meshtastic.core.repository.images.Dither24Renderer
+import org.meshtastic.feature.messaging.images.Dither24ImageComposerPipeline
+import org.meshtastic.feature.messaging.images.rememberRgbaImageDecoder
 import org.meshtastic.sdk.ConnectionState
 
 internal const val RETIRED_CHANNEL_NOTICE_TAG = "retired_channel_notice"
@@ -186,27 +187,33 @@ fun MessageScreen(
     val clipboardManager = LocalClipboard.current
     val focusManager = LocalFocusManager.current
     var selectedImageUri by remember { mutableStateOf<CommonUri?>(null) }
-    var encodedImage by remember { mutableStateOf<ByteArray?>(null) }
+    var preparedImage by remember { mutableStateOf<Dither24ImageComposerPipeline.Result?>(null) }
 
     val openImagePicker = rememberOpenFileLauncher { uri ->
         selectedImageUri = uri
     }
 
     val showToast = rememberShowToast()
-    val imageDecoder = rememberImageDecoder()
+    val imageDecoder = rememberRgbaImageDecoder()
 
     LaunchedEffect(selectedImageUri) {
         val uri = selectedImageUri ?: return@LaunchedEffect
 
+        preparedImage = null
         try {
-            val grayscale = imageDecoder(uri)
-            val encoded = ImageEncoder.encode(
-                grayscale,
-                width = 96,
-                height = 64,
+            val source = imageDecoder(uri)
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                Dither24ImageComposerPipeline.encode(
+                    rgba = source.pixels,
+                    sourceWidth = source.width,
+                    sourceHeight = source.height,
+                )
+            }
+            preparedImage = result
+            showToast(
+                "Dither24: ${result.mode.name.lowercase()}, ${result.packets.size} пакетів, " +
+                    "${result.encodedBytes} байтів",
             )
-            encodedImage = encoded
-            showToast("Фото оброблено: ${encoded.size} байтів")
         } catch (exception: kotlinx.coroutines.CancellationException) {
             throw exception
         } catch (exception: Exception) {
@@ -555,7 +562,7 @@ fun MessageScreen(
                         onClearReply = { replyingToPacketId = null },
                         ourNode = ourNode,
                     )
-                    if (encodedImage != null) {
+                    if (preparedImage != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -563,10 +570,13 @@ fun MessageScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             ImagePreview(
-                                encoded = encodedImage!!,
+                                preview = preparedImage!!.preview,
                                 modifier = Modifier
                                     .width(240.dp)
-                                    .aspectRatio(1.5f),
+                                    .aspectRatio(
+                                        preparedImage!!.preview.width.toFloat() /
+                                            preparedImage!!.preview.height,
+                                    ),
                             )
                         }
                     }
@@ -1217,23 +1227,26 @@ fun MessageInputPreview() {
 
 @Composable
 private fun ImagePreview(
-    encoded: ByteArray,
+    preview: Dither24Renderer.RgbaImage,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val pixelWidth = size.width / 96f
-        val pixelHeight = size.height / 64f
-
-        for (y in 0 until 64) {
-            for (x in 0 until 96) {
-                val byteIndex = y * 12 + x / 8
-                val bitIndex = 7 - (x % 8)
-                val isBlack = (encoded[byteIndex].toInt() and (1 shl bitIndex)) != 0
-
+        val previewWidth = minOf(128, preview.width)
+        val previewHeight = minOf(128, preview.height)
+        val pixelWidth = size.width / previewWidth
+        val pixelHeight = size.height / previewHeight
+        for (y in 0 until previewHeight) {
+            val sourceY = y * preview.height / previewHeight
+            for (x in 0 until previewWidth) {
+                val sourceX = x * preview.width / previewWidth
+                val offset = (sourceY * preview.width + sourceX) * 4
+                val red = (preview.pixels[offset].toInt() and 0xFF) / 255f
+                val green = (preview.pixels[offset + 1].toInt() and 0xFF) / 255f
+                val blue = (preview.pixels[offset + 2].toInt() and 0xFF) / 255f
                 drawRect(
-                    color = if (isBlack) Color.Black else Color.White,
+                    color = Color(red, green, blue),
                     topLeft = Offset(x * pixelWidth, y * pixelHeight),
-                    size = Size(pixelWidth, pixelHeight),
+                    size = Size(pixelWidth + 0.5f, pixelHeight + 0.5f),
                 )
             }
         }
