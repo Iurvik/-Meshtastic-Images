@@ -15,6 +15,8 @@ import dev.zacsweers.metro.SingleIn
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import okio.ByteString.Companion.toByteString
@@ -50,6 +52,7 @@ class ImageTransferPacketHandlerImpl(
 
     /** Recovery requests heard from peers, keyed by the exact transfer and recovery round. */
     private val observedRecoveryRequests = MutableStateFlow<Map<RecoveryObservationKey, RecoveryObservation>>(emptyMap())
+    private val incomingPersistenceMutex = Mutex()
 
     override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
         val payload = packet.decoded?.payload?.toByteArray() ?: return
@@ -89,29 +92,37 @@ class ImageTransferPacketHandlerImpl(
             updatedAt = timestamp,
         )
 
-        var inserted = false
-        try {
-            inserted = (databaseProvider.withDb { db ->
-                db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
-            } ?: 0L) > 0L
-        } catch (exception: IllegalArgumentException) {
-            // Metadata or same-index byte conflicts are terminal for this transfer identity. Preserve the original
-            // fragment and mark the transfer so it cannot accidentally be assembled from mixed data.
-            databaseProvider.withDb { db ->
-                db.imageTransferDao().getTransfer(senderNode, fragment.imageId)?.let { existing ->
-                    db.imageTransferDao().updateTransfer(
-                        existing.copy(
-                            state = ImageTransferEntity.STATE_CONFLICT,
-                            updatedAt = timestamp,
-                        ),
-                    )
+        // Keep inbound packet handling responsive while Room is temporarily unavailable. The service-scoped
+        // job owns the durable write and retries it before scheduling recovery.
+        scope.handledLaunch {
+            incomingPersistenceMutex.withLock {
+                try {
+                    val inserted = retryIncomingImagePersistence {
+                        databaseProvider.withDb { db ->
+                            db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
+                        } ?: throw IllegalStateException("No active database for incoming image fragment")
+                    } > 0L
+                    if (inserted) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp)
+                } catch (exception: IllegalArgumentException) {
+                    // Metadata or same-index byte conflicts are terminal for this transfer identity.
+                    retryIncomingImagePersistence {
+                        databaseProvider.withDb { db ->
+                            db.imageTransferDao().getTransfer(senderNode, fragment.imageId)?.let { existing ->
+                                db.imageTransferDao().updateTransfer(
+                                    existing.copy(
+                                        state = ImageTransferEntity.STATE_CONFLICT,
+                                        updatedAt = timestamp,
+                                    ),
+                                )
+                            }
+                        } ?: throw IllegalStateException("No active database while recording image conflict")
+                    }
+                    Logger.w(exception) {
+                        "Conflicting image fragment for sender=$senderNode imageId=${fragment.imageId}"
+                    }
                 }
             }
-            Logger.w(exception) {
-                "Conflicting image fragment for sender=$senderNode imageId=${fragment.imageId}"
-            }
         }
-        if (inserted) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp)
     }
 
     /** Waits for a quiet incomplete transfer, then broadcasts a bounded recovery request. */
@@ -169,11 +180,13 @@ class ImageTransferPacketHandlerImpl(
                 return@handledLaunch
             }
             val round = current.recoveryRound + 1
-            val claimed = databaseProvider.withDb { db ->
-                db.imageTransferDao().claimIncomingRecoveryRound(
-                    senderNode, imageId, round, missingMask, nowMillis,
-                )
-            } ?: 0
+            val claimed = retryIncomingImagePersistence {
+                databaseProvider.withDb { db ->
+                    db.imageTransferDao().claimIncomingRecoveryRound(
+                        senderNode, imageId, round, missingMask, nowMillis,
+                    )
+                } ?: throw IllegalStateException("No active database while claiming incoming recovery round")
+            }
             if (claimed == 0) return@handledLaunch
 
             val requestPayload = ImageTransferProtocol.encodeRecoveryRequest(
@@ -266,15 +279,17 @@ class ImageTransferPacketHandlerImpl(
             Logger.w(exception) { "Cannot resolve channel for image recovery ${request.imageId}" }
             return
         }
-        val newlyRequestedMask = databaseProvider.withDb { db ->
-            db.imageTransferDao().claimRecoveryFragments(
-                senderNode = senderNode,
-                imageId = request.imageId,
-                round = request.round,
-                requestedMask = request.missingMask,
-                updatedAt = nowMillis,
-            )
-        } ?: 0
+        val newlyRequestedMask = retryIncomingImagePersistence {
+            databaseProvider.withDb { db ->
+                db.imageTransferDao().claimRecoveryFragments(
+                    senderNode = senderNode,
+                    imageId = request.imageId,
+                    round = request.round,
+                    requestedMask = request.missingMask,
+                    updatedAt = nowMillis,
+                )
+            } ?: throw IllegalStateException("No active database while claiming requested recovery fragments")
+        }
         if (newlyRequestedMask == 0) return
 
         val indices = imageRecoveryFragmentIndices(newlyRequestedMask, request.fragmentCount)
@@ -404,6 +419,25 @@ class ImageTransferPacketHandlerImpl(
         const val MAX_RECOVERY_JITTER_MILLIS = 15_000L
         const val MAX_RECOVERY_ROUNDS = 3
         const val RECOVERY_OBSERVATION_RETENTION_MILLIS = 60_000L
+    }
+}
+
+/** Retries transient Room/database-switch failures without swallowing cancellation or protocol conflicts. */
+internal suspend fun <T> retryIncomingImagePersistence(
+    retryDelayMillis: Long = 1_000L,
+    operation: suspend () -> T,
+): T {
+    require(retryDelayMillis >= 0)
+    while (true) {
+        try {
+            return operation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (invalid: IllegalArgumentException) {
+            throw invalid
+        } catch (_: Exception) {
+            delay(retryDelayMillis)
+        }
     }
 }
 
