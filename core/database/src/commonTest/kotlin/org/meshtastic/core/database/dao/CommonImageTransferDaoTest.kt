@@ -267,4 +267,31 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(22L, saved.updatedAt)
     }
 
+
+    @Test
+    fun recoveryRoundCanBeClaimedOnlyOnceAndOnlyForOutgoingActiveTransfer() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val outgoing = ImageTransferEntity(
+            senderNode = 123L, imageId = 456L, fragmentCount = 3, encodedSize = 9,
+            imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+            createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+        )
+        dao.insertTransfer(outgoing)
+        assertEquals(1, dao.claimRecoveryRound(123L, 456L, 1, 0b010, 20L))
+        assertEquals(0, dao.claimRecoveryRound(123L, 456L, 1, 0b100, 21L))
+        assertEquals(0, dao.claimRecoveryRound(123L, 456L, 0, 0b001, 22L))
+        assertEquals(1, dao.claimRecoveryRound(123L, 456L, 2, 0b101, 23L))
+        assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
+        assertEquals(0b101, dao.getTransfer(123L, 456L)?.requestedMask)
+
+        val incoming = outgoing.copy(imageId = 457L, isOutgoing = false)
+        dao.insertTransfer(incoming)
+        assertEquals(0, dao.claimRecoveryRound(123L, 457L, 1, 1, 24L))
+        val completed = outgoing.copy(imageId = 458L, state = ImageTransferEntity.STATE_COMPLETE)
+        dao.insertTransfer(completed)
+        assertEquals(0, dao.claimRecoveryRound(123L, 458L, 1, 1, 24L))
+    }
+
 }
