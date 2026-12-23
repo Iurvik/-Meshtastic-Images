@@ -13,6 +13,48 @@ import org.meshtastic.core.common.util.ioDispatcher
 internal object AndroidImageDecoder {
     const val IMAGE_WIDTH = 96
     const val IMAGE_HEIGHT = 64
+    private const val MAX_DECODED_SIDE = 768
+
+    suspend fun decodeRgba(
+        context: Context,
+        uri: CommonUri,
+    ): DecodedRgbaImage = withContext(ioDispatcher) {
+        val androidUri = uri.toAndroidUri()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(androidUri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        } ?: throw IOException("Cannot open selected image")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IOException("Invalid image")
+        }
+
+        var sampleSize = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >= MAX_DECODED_SIDE) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = context.contentResolver.openInputStream(androidUri)?.use {
+            BitmapFactory.decodeStream(it, null, options)
+        } ?: throw IOException("Cannot decode selected image")
+        try {
+            val argb = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(argb, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val rgba = ByteArray(argb.size * 4)
+            for (index in argb.indices) {
+                val pixel = argb[index]
+                val alpha = (pixel ushr 24) and 0xFF
+                val inverseAlpha = 255 - alpha
+                val offset = index * 4
+                rgba[offset] = ((((pixel ushr 16) and 0xFF) * alpha + 255 * inverseAlpha + 127) / 255).toByte()
+                rgba[offset + 1] = ((((pixel ushr 8) and 0xFF) * alpha + 255 * inverseAlpha + 127) / 255).toByte()
+                rgba[offset + 2] = (((pixel and 0xFF) * alpha + 255 * inverseAlpha + 127) / 255).toByte()
+                rgba[offset + 3] = 0xFF.toByte()
+            }
+            DecodedRgbaImage(bitmap.width, bitmap.height, rgba)
+        } finally {
+            bitmap.recycle()
+        }
+    }
 
     suspend fun decode(
         context: Context,
