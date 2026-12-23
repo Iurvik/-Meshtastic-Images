@@ -180,6 +180,19 @@ interface ImageTransferDao {
         inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
     ): Int
 
+    /** Unconditional state setter retained for deterministic DAO setup and migration tests. */
+    @Query(
+        "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId",
+    )
+    suspend fun updateRecoveryState(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        requestedMask: Int,
+        updatedAt: Long,
+    ): Int
+
     @Query("DELETE FROM image_transfer WHERE sender_node = :senderNode AND image_id = :imageId")
     suspend fun deleteTransfer(senderNode: Long, imageId: Long): Int
 
