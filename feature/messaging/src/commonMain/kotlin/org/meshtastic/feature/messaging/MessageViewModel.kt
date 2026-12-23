@@ -61,6 +61,7 @@ import org.meshtastic.core.repository.CustomEmojiPrefs
 import org.meshtastic.core.repository.FilterPrefs
 import org.meshtastic.core.repository.HomoglyphPrefs
 import org.meshtastic.core.repository.ImageRepository
+import org.meshtastic.core.repository.ImageTransferQueueRepository
 import org.meshtastic.core.repository.MeshNotificationManager
 import org.meshtastic.core.repository.MessagingController
 import org.meshtastic.core.repository.NodeRepository
@@ -126,6 +127,7 @@ class MessageViewModel(
     private val messageTranslationService: MessageTranslationService,
     private val snackbarManager: SnackbarManager,
     private val transparentModeController: TransparentModeController,
+    private val imageTransferQueueRepository: ImageTransferQueueRepository,
 ) : ViewModel() {
     @AssistedFactory
     @ViewModelAssistedFactoryKey(MessageViewModel::class)
@@ -436,6 +438,18 @@ class MessageViewModel(
      *   broadcasting on channel 0.
      * @param replyId The ID of the message this is a reply to, if any.
      */
+    /** Stores a prepared codec image durably; the session sender worker handles paced mesh dispatch. */
+    fun sendImage(contactKey: String, encodedFragments: List<ByteArray>, onQueued: (Long) -> Unit = {}) {
+        safeLaunch(errorEvents = sendErrorEvents, tag = "sendImage") {
+            if (transparentModeController.active.first()) {
+                reportTransparentMode(SendMessageOutcome.TransparentMode)
+                return@safeLaunch
+            }
+            val imageId = imageTransferQueueRepository.enqueue(contactKey, encodedFragments)
+            onQueued(imageId)
+        }
+    }
+
     fun sendMessage(str: String, contactKey: String = "0${NodeAddress.ID_BROADCAST}", replyId: Int? = null) {
         safeLaunch(errorEvents = sendErrorEvents, tag = "sendMessage") {
             reportTransparentMode(sendMessageUseCase.invoke(str, contactKey, replyId))
