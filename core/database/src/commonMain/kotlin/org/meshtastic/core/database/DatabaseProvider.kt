@@ -52,4 +52,7 @@ interface DatabaseProvider {
 
     /** Execute [block] against the current database, returning `null` if no database is available. */
     suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T?
+
+    /** Execute a write against the database routed to [address], independent of the currently selected transport. */
+    suspend fun <T> withDbForAddress(address: String, block: suspend (MeshtasticDatabase) -> T): T?
 }
