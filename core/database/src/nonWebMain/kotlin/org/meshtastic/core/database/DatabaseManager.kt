@@ -1472,19 +1472,34 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
      *
      * Long-lived Flow/Paging reads must stay out of `withDb`; see [observeCurrentDb] and [withReadDb].
      */
+    override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? =
+        executeAdmittedWrite(beginWrite(), block)
+
+    /**
+     * Executes a durable write against the database routed to [address], not whichever transport is currently selected.
+     * The address is resolved again after every association gate so a queued write follows a committed merge to its
+     * canonical destination and never writes into a retired source pool.
+     */
+    override suspend fun <T> withDbForAddress(
+        address: String,
+        block: suspend (MeshtasticDatabase) -> T,
+    ): T? = withManagerOperation {
+        executeAdmittedWrite(beginWriteForAddress(address), block)
+    }
+
     @Suppress("ReturnCount")
-    override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? {
+    private suspend fun <T> executeAdmittedWrite(
+        admission: AdmittedDatabase,
+        block: suspend (MeshtasticDatabase) -> T,
+    ): T? {
         val timing = DbCallTiming()
         currentCoroutineContext().ensureActive()
-        val admission = beginWrite()
         val blockStarted = CompletableDeferred<Unit>()
         val execution = launchDbBlock(admission, blockStarted, timing, block)
         val timeoutMillis = withDbTimeoutMillis
         val completed =
             if (timeoutMillis <= 0) execution.join() else withTimeoutOrNull(timeoutMillis) { execution.join() }
         if (completed == null) abandonWedgedDbBlock(admission, blockStarted, execution, timeoutMillis, callerOf(block))
-
-        // Re-check cancellation so a stale caller does not continue after the DB releases.
         currentCoroutineContext().ensureActive()
         val elapsed = timing.queued.elapsedNow()
         if (elapsed.inWholeMilliseconds >= WITH_DB_SLOW_OPERATION_MS) {
@@ -1714,6 +1729,53 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
             }
         }
         return !expired
+    }
+
+    private suspend fun beginWriteForAddress(address: String): AdmittedDatabase {
+        while (true) {
+            // Resolve under the manager mutex. Association uses the same mutex, so the returned route is a stable
+            // pre-merge or post-merge snapshot; writer admission below decides which side of an in-progress merge wins.
+            val (dbName, database) = mutex.withLock {
+                checkOpen()
+                cleanupPersistedRetirementsAtStartup()
+                val resolvedName = resolveDbName(address, canReclaimRecoveredSource = !hasOpenedDeviceDatabase)
+                val resolvedDatabase = openVerifiedDatabase(resolvedName)
+                if (resolvedName != DatabaseConstants.DEFAULT_DB_NAME) hasOpenedDeviceDatabase = true
+                markLastUsed(resolvedName)
+                resolvedName to resolvedDatabase
+            }
+
+            var admitted: AdmittedDatabase? = null
+            val gate = writerTrackerMutex.withLock {
+                checkOpen()
+                val pendingGate = writerGate
+                if (pendingGate == null) {
+                    if (isQuarantinedLocked(database)) {
+                        throw DatabaseOperationTimeoutException(
+                            "database pool is wedged and its replacement budget is spent; refusing to start " +
+                                "another operation that cannot finish",
+                        )
+                    }
+                    activeWriters[database] = (activeWriters[database] ?: 0) + 1
+                    admitted = AdmittedDatabase(
+                        database = database,
+                        name = dbName,
+                        lane = poolLanes.getOrPut(database) { createPoolLane() },
+                    )
+                }
+                pendingGate
+            }
+            admitted?.let { return it }
+            val pendingGate = checkNotNull(gate) { "Writer admission produced neither a database nor a gate" }
+            val released = withTimeoutOrNull(WRITER_GATE_TIMEOUT_MS) {
+                pendingGate.await()
+                true
+            }
+            checkNotNull(released) {
+                "Timed out waiting ${WRITER_GATE_TIMEOUT_MS}ms for database writer admission gate"
+            }
+            // Re-resolve address: the gate may have committed a source-to-destination merge.
+        }
     }
 
     private suspend fun beginWrite(): AdmittedDatabase {
