@@ -318,75 +318,121 @@ class ImageTransferPacketHandlerImpl(
         if (newlyRequestedMask == 0) return
 
         val indices = imageRecoveryFragmentIndices(newlyRequestedMask, request.fragmentCount)
-        val fragments = retryIncomingImagePersistence {
-            databaseProvider.withReadDb { db ->
-                indices.mapNotNull { index -> db.imageTransferDao().getFragment(senderNode, request.imageId, index) }
-            }
-        }
-        if (fragments.size != indices.size) return
-
-        val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
-            ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
-
-        fragments.forEachIndexed { index, fragment ->
-            if (!radioInterfaceService.isSessionActive(session)) return
-            val encoded = try {
-                ImageTransferProtocol.encodeImageFragment(
-                    ImageTransferProtocol.ImageFragmentPacket(
-                        imageId = transfer.imageId,
-                        fragmentIndex = fragment.fragmentIndex,
-                        fragmentCount = transfer.fragmentCount,
-                        encodedSize = transfer.encodedSize,
-                        imageCrc32 = transfer.imageCrc32,
-                        fragmentData = fragment.fragmentData,
-                    ),
-                )
-            } catch (exception: IllegalArgumentException) {
-                Logger.e(exception) { "Stored recovery fragment is invalid" }
-                return
-            }
-            val data = Data.Builder().also {
-                it.portnum = PortNum.PRIVATE_APP
-                it.payload = encoded.toByteString()
-            }.build()
-            val outgoing = MeshPacket.Builder().also {
-                it.from = nodeNum
-                it.to = NodeAddress.NODENUM_BROADCAST
-                it.channel = channel
-                it.id = client.nextPacketId().raw
-                it.want_ack = false
-                it.hop_limit = hopLimit
-                it.decoded = data
-            }.build()
-            val paced = imageTransferPacketPacer.withPacedDispatch {
-                val handle = radioInterfaceService.sendPaced(session, outgoing)
-                    ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
-                        value = null, admitted = false, dispatched = false,
-                    )
-                if (!handle.awaitAdmission()) {
-                    return@withPacedDispatch ImageTransferPacedDispatch(
-                        value = handle, admitted = false, dispatched = false,
-                    )
+        var unsentMask = newlyRequestedMask
+        try {
+            val fragments = retryIncomingImagePersistence {
+                databaseProvider.withReadDb { db ->
+                    indices.mapNotNull { index ->
+                        db.imageTransferDao().getFragment(senderNode, request.imageId, index)
+                    }
                 }
-                val dispatched = try {
-                    handle.awaitDispatch()
+            }
+            // The DAO claims only bits backed by durable fragment rows. If a row disappears between
+            // claim and read, release the whole unsent batch rather than consuming the recovery round.
+            if (fragments.size != indices.size) return
+
+            val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+
+            for (fragment in fragments) {
+                val fragmentBit = 1 shl fragment.fragmentIndex
+                if (!radioInterfaceService.isSessionActive(session)) return
+                val encoded = try {
+                    ImageTransferProtocol.encodeImageFragment(
+                        ImageTransferProtocol.ImageFragmentPacket(
+                            imageId = transfer.imageId,
+                            fragmentIndex = fragment.fragmentIndex,
+                            fragmentCount = transfer.fragmentCount,
+                            encodedSize = transfer.encodedSize,
+                            imageCrc32 = transfer.imageCrc32,
+                            fragmentData = fragment.fragmentData,
+                        ),
+                    )
+                } catch (exception: IllegalArgumentException) {
+                    Logger.e(exception) { "Stored recovery fragment is invalid" }
+                    return
+                }
+                val data = Data.Builder().also {
+                    it.portnum = PortNum.PRIVATE_APP
+                    it.payload = encoded.toByteString()
+                }.build()
+                val outgoing = MeshPacket.Builder().also {
+                    it.from = nodeNum
+                    it.to = NodeAddress.NODENUM_BROADCAST
+                    it.channel = channel
+                    it.id = client.nextPacketId().raw
+                    it.want_ack = false
+                    it.hop_limit = hopLimit
+                    it.decoded = data
+                }.build()
+
+                var dispatchStarted = false
+                val paced = try {
+                    imageTransferPacketPacer.withPacedDispatch {
+                        val handle = radioInterfaceService.sendPaced(session, outgoing)
+                            ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                                value = null, admitted = false, dispatched = false,
+                            )
+                        if (!handle.awaitAdmission()) {
+                            return@withPacedDispatch ImageTransferPacedDispatch(
+                                value = handle, admitted = false, dispatched = false,
+                            )
+                        }
+                        dispatchStarted = true
+                        val dispatched = try {
+                            handle.awaitDispatch()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (exception: Exception) {
+                            Logger.w(exception) { "Recovery fragment dispatch outcome is ambiguous" }
+                            true
+                        }
+                        ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+                    }
+                } catch (cancelled: CancellationException) {
+                    // Once awaitDispatch starts, cancellation is ambiguous: keep this bit claimed.
+                    if (dispatchStarted) unsentMask = unsentMask and fragmentBit.inv()
+                    throw cancelled
+                }
+                val handle = paced.value
+                if (handle == null || !paced.admitted || !paced.dispatched) return
+
+                // Dispatch was confirmed (or ambiguous exception was conservatively treated as sent).
+                // Only the still-unsent suffix is eligible for rollback if the session stops.
+                unsentMask = unsentMask and fragmentBit.inv()
+                try {
+                    // Queue receipts are local transport information, never remote delivery acknowledgements.
+                    handle.awaitQueueReceipt()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (exception: Exception) {
-                    Logger.w(exception) { "Recovery fragment dispatch outcome is ambiguous" }
-                    true
+                    Logger.w(exception) { "Recovery fragment queue receipt unavailable" }
                 }
-                ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
             }
-            val handle = paced.value ?: return
-            if (!paced.admitted || !paced.dispatched) return
-            try {
-                // Queue receipts are local transport information, never remote delivery acknowledgements.
-                handle.awaitQueueReceipt()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (exception: Exception) {
-                Logger.w(exception) { "Recovery fragment queue receipt unavailable" }
+        } finally {
+            releaseRecoveryFragments(senderNode, request.imageId, request.round, unsentMask)
+        }
+    }
+
+    /** Releases only unsent outgoing recovery bits; a stale round cannot clear a newer request mask. */
+    private suspend fun releaseRecoveryFragments(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        unsentMask: Int,
+    ) {
+        if (unsentMask == 0) return
+        withContext(NonCancellable) {
+            retryIncomingImagePersistence {
+                databaseProvider.withDb { db ->
+                    db.imageTransferDao().releaseRecoveryFragments(
+                        senderNode = senderNode,
+                        imageId = imageId,
+                        round = round,
+                        releasedMask = unsentMask,
+                        updatedAt = nowMillis,
+                    )
+                } ?: throw IllegalStateException("No active database while releasing unsent recovery fragments")
             }
         }
     }
