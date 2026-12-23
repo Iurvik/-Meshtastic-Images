@@ -231,6 +231,25 @@ interface ImageTransferDao {
         inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
     ): Int
 
+    /**
+     * Releases an incoming recovery-round reservation only when it still matches the failed send.
+     * This compare-and-set prevents a stale failure from rolling back a newer round or mask.
+     */
+    @Query(
+        "UPDATE image_transfer SET recovery_round = :previousRound, requested_mask = 0, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 0 " +
+            "AND state = :inProgressState AND recovery_round = :round AND requested_mask = :requestedMask",
+    )
+    suspend fun releaseIncomingRecoveryRound(
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        requestedMask: Int,
+        previousRound: Int,
+        updatedAt: Long,
+        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
+    ): Int
+
     /** Unconditional state setter retained for deterministic DAO setup and migration tests. */
     @Query(
         "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
