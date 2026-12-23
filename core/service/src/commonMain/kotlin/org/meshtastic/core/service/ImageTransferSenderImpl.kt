@@ -158,7 +158,7 @@ class ImageTransferSenderImpl(
             } catch (error: Exception) {
                 Logger.e(error) { "Invalid persisted image fragment ${fragment.fragmentIndex}; isolating it" }
                 persistenceQueue.enqueue {
-                    databaseProvider.withDb { db ->
+                    databaseProvider.withDbForAddress(session.address) { db ->
                         db.imageTransferDao().setFragmentStatus(
                             transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
                             ImageTransferFragmentEntity.STATUS_REJECTED, nowMillis,
@@ -214,11 +214,11 @@ class ImageTransferSenderImpl(
             if (!dispatchConfirmed) {
                 val receipt = awaitReceiptSafely(handle)
                 persistenceQueue.enqueue {
-                    persistQueueReceipt(transfer, fragment, receipt)
+                    persistQueueReceipt(session.address, transfer, fragment, receipt)
                     if (isImageFragmentRetryable(receipt)) {
-                        setFragmentPending(transfer, fragment)
+                        setFragmentPending(session.address, transfer, fragment)
                     } else {
-                        persistDispatch(transfer, fragment, nowMillis)
+                        persistDispatch(session.address, transfer, fragment, nowMillis)
                     }
                 }
                 continue
@@ -228,7 +228,7 @@ class ImageTransferSenderImpl(
             // Persist dispatch in the service scope before waiting for the queue receipt. If the session ends
             // during that wait, the replacement session still sees DISPATCHED rather than blindly resending.
             persistenceQueue.enqueue {
-                persistDispatch(transfer, fragment, dispatchedAt)
+                persistDispatch(session.address, transfer, fragment, dispatchedAt)
             }
 
             val receipt = awaitReceiptSafely(handle)
@@ -274,11 +274,12 @@ class ImageTransferSenderImpl(
     }
 
     private suspend fun persistDispatch(
+        address: String,
         transfer: ImageTransferEntity,
         fragment: ImageTransferFragmentEntity,
         dispatchedAt: Long,
     ) {
-        databaseProvider.withDb { db ->
+        databaseProvider.withDbForAddress(address) { db ->
             val dao = db.imageTransferDao()
             val changed = dao.recordFragmentDispatch(
                 transfer.senderNode,
@@ -306,10 +307,11 @@ class ImageTransferSenderImpl(
         }
 
     private suspend fun setFragmentPending(
+        address: String,
         transfer: ImageTransferEntity,
         fragment: ImageTransferFragmentEntity,
     ) {
-        databaseProvider.withDb { db ->
+        databaseProvider.withDbForAddress(address) { db ->
             db.imageTransferDao().setFragmentStatus(
                 transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
                 ImageTransferFragmentEntity.STATUS_PENDING, nowMillis,
@@ -318,11 +320,12 @@ class ImageTransferSenderImpl(
     }
 
     private suspend fun persistQueueReceipt(
+        address: String,
         transfer: ImageTransferEntity,
         fragment: ImageTransferFragmentEntity,
         receipt: QueueReceipt,
     ) {
-        databaseProvider.withDb { db ->
+        databaseProvider.withDbForAddress(address) { db ->
             db.imageTransferDao().recordFragmentQueueReceipt(
                 transfer.senderNode, transfer.imageId, fragment.fragmentIndex, receipt.name, nowMillis,
             )
