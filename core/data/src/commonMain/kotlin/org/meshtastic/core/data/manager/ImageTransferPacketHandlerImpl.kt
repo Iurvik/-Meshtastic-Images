@@ -11,6 +11,8 @@ package org.meshtastic.core.data.manager
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import org.meshtastic.core.common.di.ServiceScope
+import org.meshtastic.core.common.util.handledLaunch
 import okio.ByteString.Companion.toByteString
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
@@ -37,12 +39,13 @@ class ImageTransferPacketHandlerImpl(
     private val databaseProvider: DatabaseProvider,
     private val radioInterfaceService: RadioInterfaceService,
     private val nodeManager: NodeManager,
+    private val scope: ServiceScope,
 ) : ImageTransferPacketHandler {
 
     override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
         val payload = packet.decoded?.payload?.toByteArray() ?: return
         if (payload.isRecoveryRequestEnvelope()) {
-            handleRecoveryRequest(packet, payload)
+            handleRecoveryRequest(payload)
             return
         }
         if (!payload.isImageFragmentEnvelope()) return
@@ -77,10 +80,11 @@ class ImageTransferPacketHandlerImpl(
             updatedAt = timestamp,
         )
 
+        var inserted = false
         try {
-            databaseProvider.withDb { db ->
+            inserted = (databaseProvider.withDb { db ->
                 db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
-            }
+            } ?: 0L) > 0L
         } catch (exception: IllegalArgumentException) {
             // Metadata or same-index byte conflicts are terminal for this transfer identity. Preserve the original
             // fragment and mark the transfer so it cannot accidentally be assembled from mixed data.
@@ -98,10 +102,97 @@ class ImageTransferPacketHandlerImpl(
                 "Conflicting image fragment for sender=$senderNode imageId=${fragment.imageId}"
             }
         }
+        if (inserted) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp)
+    }
+
+    /** Waits for a quiet incomplete transfer, then broadcasts a bounded recovery request. */
+    private fun scheduleIncomingRecovery(senderNode: Long, imageId: Long, observedAt: Long) {
+        scope.handledLaunch {
+            delay(RECOVERY_QUIET_PERIOD_MILLIS)
+            val initial = databaseProvider.withReadDb { db ->
+                db.imageTransferDao().getTransfer(senderNode, imageId)
+            } ?: return@handledLaunch
+            if (initial.isOutgoing || initial.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+                initial.lastFragmentAt != observedAt || initial.recoveryRound >= MAX_RECOVERY_ROUNDS
+            ) return@handledLaunch
+            val initialFragments = databaseProvider.withReadDb { db ->
+                db.imageTransferDao().getFragments(senderNode, imageId)
+            }
+            val initialMask = imageMissingFragmentMask(initial.fragmentCount, initialFragments.map { it.fragmentIndex })
+            if (initialMask == 0) return@handledLaunch
+
+            delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
+            val current = databaseProvider.withReadDb { db ->
+                db.imageTransferDao().getTransfer(senderNode, imageId)
+            } ?: return@handledLaunch
+            if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+                current.lastFragmentAt != observedAt || current.recoveryRound >= MAX_RECOVERY_ROUNDS
+            ) return@handledLaunch
+            val currentFragments = databaseProvider.withReadDb { db ->
+                db.imageTransferDao().getFragments(senderNode, imageId)
+            }
+            val missingMask = imageMissingFragmentMask(current.fragmentCount, currentFragments.map { it.fragmentIndex })
+            if (missingMask == 0) return@handledLaunch
+
+            val session = radioInterfaceService.activeSession.value ?: return@handledLaunch
+            if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
+            val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
+            val nodeNum = nodeManager.myNodeNum.value ?: return@handledLaunch
+            val channel = try {
+                ContactKey(current.contactKey).channel
+            } catch (exception: IllegalArgumentException) {
+                Logger.w(exception) { "Cannot resolve channel for image recovery request $imageId" }
+                return@handledLaunch
+            }
+            val round = current.recoveryRound + 1
+            val claimed = databaseProvider.withDb { db ->
+                db.imageTransferDao().claimIncomingRecoveryRound(
+                    senderNode, imageId, round, missingMask, nowMillis,
+                )
+            } ?: 0
+            if (claimed == 0) return@handledLaunch
+
+            val requestPayload = ImageTransferProtocol.encodeRecoveryRequest(
+                ImageTransferProtocol.RecoveryRequest(
+                    imageId = imageId,
+                    targetSenderNode = senderNode,
+                    imageCrc32 = current.imageCrc32,
+                    fragmentCount = current.fragmentCount,
+                    round = round,
+                    missingMask = missingMask,
+                ),
+            )
+            val data = Data.Builder().also {
+                it.portnum = PortNum.PRIVATE_APP
+                it.payload = requestPayload.toByteString()
+            }.build()
+            val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+            val packet = MeshPacket.Builder().also {
+                it.from = nodeNum
+                it.to = NodeAddress.NODENUM_BROADCAST
+                it.channel = channel
+                it.id = client.nextPacketId().raw
+                it.want_ack = false
+                it.hop_limit = hopLimit
+                it.decoded = data
+            }.build()
+            val handle = radioInterfaceService.sendPaced(session, packet) ?: return@handledLaunch
+            try {
+                if (!handle.awaitAdmission()) return@handledLaunch
+                if (!handle.awaitDispatch()) return@handledLaunch
+                // A queue receipt is local transport evidence, not confirmation that the sender received the request.
+                handle.awaitQueueReceipt()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                Logger.w(exception) { "Image recovery request dispatch failed for imageId=$imageId" }
+            }
+        }
     }
 
     /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
-    private suspend fun handleRecoveryRequest(packet: MeshPacket, payload: ByteArray) {
+    private suspend fun handleRecoveryRequest(payload: ByteArray) {
         val request = try {
             ImageTransferProtocol.decodeRecoveryRequest(payload)
         } catch (exception: IllegalArgumentException) {
@@ -217,6 +308,10 @@ class ImageTransferPacketHandlerImpl(
         const val DEFAULT_HOP_LIMIT = 3
         const val MIN_PACKET_INTERVAL_MILLIS = 5_000L
         const val MAX_PACKET_INTERVAL_MILLIS = 15_000L
+        const val RECOVERY_QUIET_PERIOD_MILLIS = 60_000L
+        const val MIN_RECOVERY_JITTER_MILLIS = 5_000L
+        const val MAX_RECOVERY_JITTER_MILLIS = 15_000L
+        const val MAX_RECOVERY_ROUNDS = 3
     }
 }
 
@@ -226,4 +321,12 @@ internal fun imageRecoveryFragmentIndices(missingMask: Int, fragmentCount: Int):
     val allowedMask = (1 shl fragmentCount) - 1
     require(missingMask in 1..allowedMask) { "Missing-fragment mask is outside the transfer" }
     return (0 until fragmentCount).filter { missingMask and (1 shl it) != 0 }
+}
+
+/** Returns a bitmask of fragments not yet persisted by the receiver. */
+internal fun imageMissingFragmentMask(fragmentCount: Int, receivedIndices: List<Int>): Int {
+    require(fragmentCount in 1..ImageTransferProtocol.MAX_FRAGMENT_COUNT)
+    require(receivedIndices.all { it in 0 until fragmentCount })
+    val receivedMask = receivedIndices.distinct().fold(0) { mask, index -> mask or (1 shl index) }
+    return ((1 shl fragmentCount) - 1) and receivedMask.inv()
 }
