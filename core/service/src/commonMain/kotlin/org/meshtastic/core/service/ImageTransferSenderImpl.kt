@@ -233,9 +233,9 @@ class ImageTransferSenderImpl(
 
             val receipt = awaitReceiptSafely(handle)
             persistenceQueue.enqueue {
-                persistQueueReceipt(transfer, fragment, receipt)
+                persistQueueReceipt(session.address, transfer, fragment, receipt)
                 if (receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched) {
-                    setFragmentPending(transfer, fragment)
+                    setFragmentPending(session.address, transfer, fragment)
                 }
             }
         }
