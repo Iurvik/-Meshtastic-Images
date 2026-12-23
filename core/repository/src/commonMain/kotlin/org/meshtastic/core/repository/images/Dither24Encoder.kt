@@ -67,6 +67,129 @@ object Dither24Encoder {
     }
 
     /**
+     * Encodes a prepared raster using the reference encoder's adaptive row-cost assignment.
+     * Rows are distributed across packets and refined against actual arithmetic-coded sizes.
+     */
+    fun encodeRasterOptimized(
+        image: Dither24Decoder.RasterImage,
+        packetCount: Int,
+        portrait: Boolean = image.height > image.width,
+    ): List<ByteArray> {
+        require(packetCount in Dither24Codec.MIN_PACKET_COUNT..Dither24Codec.MAX_PACKET_COUNT)
+        val assignments = assignRasterRows(image, packetCount)
+        return encodeRaster(image, packetCount, assignments, portrait)
+    }
+
+    private fun assignRasterRows(
+        image: Dither24Decoder.RasterImage,
+        packetCount: Int,
+    ): List<List<Int>> {
+        val costs = rasterRowCosts(image)
+        val loads = DoubleArray(packetCount)
+        val owned = Array(packetCount) { HashSet<Int>() }
+        val packets = Array(packetCount) { ArrayList<Int>() }
+        costs.indices.sortedByDescending { costs[it] }.forEach { row ->
+            val order = (0 until packetCount).sortedBy { loads[it] }
+            val minimum = loads[order.first()]
+            val tolerance = minimum * 0.25 + 8.0
+            val selected = order.firstOrNull { packet ->
+                loads[packet] <= minimum + tolerance &&
+                    row - 1 !in owned[packet] && row + 1 !in owned[packet]
+            } ?: order.first()
+            packets[selected] += row
+            owned[selected] += row
+            loads[selected] += costs[row] + 1.0
+        }
+
+        val result = packets.map { it.sorted().toMutableList() }.toMutableList()
+        val lengths = result.map { rasterPayload(image, it).size }.toMutableList()
+        repeat(40) {
+            val heaviest = lengths.indices.maxBy { lengths[it] }
+            val lightest = lengths.indices.minBy { lengths[it] }
+            if (lengths[heaviest] <= Dither24Codec.MAX_PACKET_SIZE - Dither24Codec.HEADER_SIZE ||
+                heaviest == lightest
+            ) return@repeat
+            var best: Triple<List<Int>, List<Int>, Pair<Int, Int>>? = null
+            for (row in result[heaviest]) {
+                if (row - 1 in result[lightest] || row + 1 in result[lightest]) continue
+                val from = result[heaviest].filter { it != row }
+                val to = (result[lightest] + row).sorted()
+                val fromLength = rasterPayload(image, from).size
+                val toLength = rasterPayload(image, to).size
+                val maximum = maxOf(fromLength, toLength)
+                if (maximum < lengths[heaviest] &&
+                    (best == null || maximum < maxOf(best.third.first, best.third.second))
+                ) {
+                    best = Triple(from, to, fromLength to toLength)
+                }
+            }
+            val move = best ?: return@repeat
+            result[heaviest] = move.first.toMutableList()
+            result[lightest] = move.second.toMutableList()
+            lengths[heaviest] = move.third.first
+            lengths[lightest] = move.third.second
+        }
+        require(lengths.all { it <= Dither24Codec.MAX_PACKET_SIZE - Dither24Codec.HEADER_SIZE }) {
+            "Raster rows cannot fit within the Dither24 packet budget"
+        }
+        return result
+    }
+
+    private fun rasterRowCosts(image: Dither24Decoder.RasterImage): DoubleArray {
+        val encoder = ArithmeticEncoder()
+        val lumaModels = newFourModels()
+        val blueModels = newFourModels()
+        val redModels = newFourModels()
+        val costs = DoubleArray(image.blockHeight)
+        var previousLength = 0
+        for (row in 0 until image.blockHeight) {
+            encodeRasterRow(image, row, encoder, lumaModels, blueModels, redModels)
+            val length = encoder.output.size + encoder.cacheSize
+            costs[row] = (length - previousLength).toDouble() + 0.5
+            previousLength = length
+        }
+        return costs
+    }
+
+    private fun rasterPayload(image: Dither24Decoder.RasterImage, rows: List<Int>): ByteArray {
+        val encoder = ArithmeticEncoder()
+        val lumaModels = newFourModels()
+        val blueModels = newFourModels()
+        val redModels = newFourModels()
+        encoder.bits(rows.size, 6)
+        rows.forEach { encoder.bits(it, 6) }
+        rows.forEach { row ->
+            encodeRasterRow(image, row, encoder, lumaModels, blueModels, redModels)
+        }
+        return encoder.finish()
+    }
+
+    private fun encodeRasterRow(
+        image: Dither24Decoder.RasterImage,
+        row: Int,
+        encoder: ArithmeticEncoder,
+        lumaModels: Array<IntArray>,
+        blueModels: Array<IntArray>,
+        redModels: Array<IntArray>,
+    ) {
+        encodePlane(
+            encoder,
+            image.luminance.copyOfRange(row * 4 * image.width, (row + 1) * 4 * image.width),
+            image.width, 4, 16, lumaModels,
+        )
+        encodePlane(
+            encoder,
+            image.chromaBlue.copyOfRange(row * image.blockWidth, (row + 1) * image.blockWidth),
+            image.blockWidth, 1, 15, blueModels,
+        )
+        encodePlane(
+            encoder,
+            image.chromaRed.copyOfRange(row * image.blockWidth, (row + 1) * image.blockWidth),
+            image.blockWidth, 1, 15, redModels,
+        )
+    }
+
+    /**
      * Encodes vector contours and chroma rows. Each contour and each chroma row must be
      * assigned to exactly one packet. Four shared tone values precede each entropy stream.
      */
