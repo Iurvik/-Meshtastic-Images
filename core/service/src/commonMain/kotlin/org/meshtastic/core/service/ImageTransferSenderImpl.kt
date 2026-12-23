@@ -160,7 +160,7 @@ class ImageTransferSenderImpl(
                             transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
                             ImageTransferFragmentEntity.STATUS_REJECTED, nowMillis,
                         )
-                    }
+                    } ?: error("No active database while rejecting an invalid image fragment")
                 }
                 continue
             }
@@ -289,7 +289,7 @@ class ImageTransferSenderImpl(
             if (changed > 0) {
                 dao.recordInitialDispatch(transfer.senderNode, transfer.imageId, dispatchedAt, dispatchedAt)
             }
-        }
+        } ?: error("No active database while persisting image fragment dispatch")
     }
 
     private suspend fun awaitReceiptSafely(handle: PacedMessageHandle): QueueReceipt =
@@ -311,7 +311,7 @@ class ImageTransferSenderImpl(
                 transfer.senderNode, transfer.imageId, fragment.fragmentIndex,
                 ImageTransferFragmentEntity.STATUS_PENDING, nowMillis,
             )
-        }
+        } ?: error("No active database while resetting image fragment status")
     }
 
     private suspend fun persistQueueReceipt(
@@ -323,7 +323,7 @@ class ImageTransferSenderImpl(
             db.imageTransferDao().recordFragmentQueueReceipt(
                 transfer.senderNode, transfer.imageId, fragment.fragmentIndex, receipt.name, nowMillis,
             )
-        }
+        } ?: error("No active database while persisting image fragment queue receipt")
     }
 
     private companion object {
