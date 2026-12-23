@@ -198,13 +198,18 @@ interface ImageTransferDao {
         ) return 0
 
         val previousMask = if (round == transfer.recoveryRound) transfer.requestedMask else 0
-        val newMask = requestedMask and previousMask.inv()
+        val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
+            mask or (1 shl fragment.fragmentIndex)
+        }
+        // Never consume a recovery bit unless its original fragment is still durably available.
+        // A later request in the same round can then claim it if storage is repaired/restored.
+        val newMask = requestedMask and previousMask.inv() and availableMask
         if (newMask == 0) return 0
 
         updateTransfer(
             transfer.copy(
                 recoveryRound = round,
-                requestedMask = previousMask or requestedMask,
+                requestedMask = previousMask or newMask,
                 updatedAt = maxOf(transfer.updatedAt, updatedAt),
             ),
         )
