@@ -309,6 +309,50 @@ class RadioSessionProjectionTest {
     }
 
     @Test
+    fun `a queued image packet from the previous radio session never reaches the image router`() = runTest {
+        val handledSessions = mutableListOf<RadioSessionContext>()
+        val dataHandler = mock<MeshDataHandler>(MockMode.autofill)
+        every { dataHandler.handleReceivedData(any(), any(), any(), any(), any()) } calls
+            { args -> handledSessions += args.arg<RadioSessionContext>(2) }
+        val harness = Harness(backgroundScope, dataHandler)
+        val previousSession = harness.session
+
+        harness.radio.disconnect()
+        harness.radio.setDeviceAddress("tcp:projection-next")
+        harness.radio.connect()
+        val nextSession = checkNotNull(harness.radio.activeSession.value)
+        assertTrue(nextSession.generation > previousSession.generation)
+
+        // Model a PRIVATE_APP image packet that was queued by the old SDK stream but delivered after reconnect.
+        harness.projection.project(
+            RadioSessionEvent.Packet(
+                sessionId = previousSession.generation,
+                sequence = 1,
+                packet = loraPacket(hopStart = 3, hopLimit = 3, port = PortNum.PRIVATE_APP, payload = "MI".encodeUtf8()),
+            ),
+            previousSession,
+        )
+        runCurrent()
+
+        assertTrue(
+            handledSessions.isEmpty(),
+            "a stale PRIVATE_APP packet must be dropped before MeshDataHandler can launch image persistence",
+        )
+
+        harness.projection.project(
+            RadioSessionEvent.Packet(
+                sessionId = nextSession.generation,
+                sequence = 1,
+                packet = loraPacket(hopStart = 3, hopLimit = 3, port = PortNum.PRIVATE_APP, payload = "MI".encodeUtf8()),
+            ),
+            nextSession,
+        )
+        runCurrent()
+
+        assertEquals(listOf(nextSession), handledSessions, "only the new radio session may route image packets")
+    }
+
+    @Test
     fun `a malformed waypoint from the mesh drops only that packet`() = runTest {
         val dataHandler = mock<MeshDataHandler>(MockMode.autofill)
         // MeshDataHandlerImpl decodes a WAYPOINT_APP payload with Waypoint.ADAPTER.decode, which throws on bad bytes.
