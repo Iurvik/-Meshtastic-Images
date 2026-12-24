@@ -85,7 +85,7 @@ class ImageTransferSenderImpl(
     }
 
     private suspend fun drainSession(session: RadioSessionContext) {
-        while (radioInterfaceService.isSessionActive(session)) {
+        sessionLoop@ while (radioInterfaceService.isSessionActive(session)) {
             // Wait for an earlier session's app-lifetime write before reading PENDING fragments.
             persistenceQueue.awaitIdle()
             val client = radioInterfaceService.clientForSession(session) ?: return
@@ -97,8 +97,14 @@ class ImageTransferSenderImpl(
                 continue
             }
             val localSender = nodeNum.toLong() and UINT32_MAX
-            val snapshot = databaseProvider.withReadDb { db ->
+            // Read from the database owned by this exact radio session. A global current-DB read
+            // can race a device switch and pair one device's outbox with another device's radio.
+            val snapshot = databaseProvider.withDbForAddress(session.address) { db ->
                 db.imageTransferDao().getAllTransfersSnapshot()
+            }
+            if (snapshot == null) {
+                delay(IDLE_POLL_MILLIS)
+                continue@sessionLoop
             }
             val outgoing = prioritizeImageTransfersForScheduling(
                 snapshot.filter {
@@ -109,10 +115,14 @@ class ImageTransferSenderImpl(
             var candidate: ImageTransferEntity? = null
             var pending: ImageTransferFragmentEntity? = null
             for (transfer in outgoing) {
-                val firstPending = databaseProvider.withReadDb { db ->
+                val pendingFragments = databaseProvider.withDbForAddress(session.address) { db ->
                     db.imageTransferDao().getPendingOutgoingFragments(transfer.senderNode, transfer.imageId)
-                        .firstOrNull()
                 }
+                if (pendingFragments == null) {
+                    delay(IDLE_POLL_MILLIS)
+                    continue@sessionLoop
+                }
+                val firstPending = pendingFragments.firstOrNull()
                 if (firstPending != null) {
                     candidate = transfer
                     pending = firstPending
