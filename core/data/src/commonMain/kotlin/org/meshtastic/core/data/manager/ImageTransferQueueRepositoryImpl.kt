@@ -20,6 +20,7 @@ import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.repository.ImageTransferQueueRepository
 import org.meshtastic.core.repository.NodeManager
 import org.meshtastic.core.repository.RadioInterfaceService
+import org.meshtastic.core.repository.RadioSessionContext
 import kotlin.random.Random
 
 /** Validates codec output and atomically stores a complete outgoing transfer in the active device database. */
@@ -50,8 +51,11 @@ class ImageTransferQueueRepositoryImpl(
         check(radioInterfaceService.isSessionActive(session)) { "Radio session is no longer active" }
         val localNode = requireNotNull(nodeManager.myNodeNum.value) { "Local node identity is not ready" }
         check(
-            radioInterfaceService.activeSession.value == session &&
+            isImageTransferQueueSessionCurrent(
+                session,
+                radioInterfaceService.activeSession.value,
                 radioInterfaceService.isSessionActive(session),
+            ),
         ) { "Radio session changed while preparing image transfer" }
         val senderNode = localNode.toLong() and UINT32_MAX
         val now = nowMillis
@@ -123,3 +127,11 @@ internal fun imageTransferChannel(contactKey: String): Int {
     require(channel != null && channel in 0..7) { "A valid broadcast channel is required" }
     return channel
 }
+
+
+/** Rejects a queue operation if device selection replaced or revoked its captured radio session. */
+internal fun isImageTransferQueueSessionCurrent(
+    capturedSession: RadioSessionContext,
+    activeSession: RadioSessionContext?,
+    sessionActive: Boolean,
+): Boolean = capturedSession == activeSession && sessionActive
