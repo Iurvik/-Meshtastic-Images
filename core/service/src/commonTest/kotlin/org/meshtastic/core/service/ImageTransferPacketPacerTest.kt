@@ -62,7 +62,7 @@ class ImageTransferPacketPacerTest {
     fun cancellationDuringDispatchAttemptStillStartsThePacingWindow() = runTest {
         val pacer = ImageTransferPacketPacerImpl { 10_000L }
         assertFailsWith<CancellationException> {
-            pacer.withPacedDispatch {
+            pacer.withPacedDispatch<String> {
                 // Models cancellation while awaiting a dispatch result after the SDK accepted the packet.
                 throw CancellationException("radio session stopped")
             }
