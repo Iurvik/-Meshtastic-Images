@@ -172,7 +172,7 @@ class ImageTransferPacketHandlerImpl(
             senderNode = senderNode,
             imageId = fragment.imageId,
             fragmentIndex = fragment.fragmentIndex,
-            fragmentData = fragment.fragmentData.toList(),
+            fragmentData = fragment.fragmentData,
             status = ImageTransferFragmentEntity.STATUS_RECEIVED,
             updatedAt = timestamp,
         )
@@ -188,7 +188,7 @@ class ImageTransferPacketHandlerImpl(
             encodedSize = fragment.encodedSize,
             imageCrc32 = fragment.imageCrc32,
             contactKey = contactKey,
-            fragmentData = fragment.fragmentData,
+            fragmentData = fragment.fragmentData.toList(),
         )
         if (!claimIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)) return
 
