@@ -278,6 +278,8 @@ object DatabaseMerger {
                     // transport must never reopen it and make the sender enqueue its fragments again.
                     existing.state == ImageTransferEntity.STATE_COMPLETE ||
                         incoming.state == ImageTransferEntity.STATE_COMPLETE -> ImageTransferEntity.STATE_COMPLETE
+                    existing.state == ImageTransferEntity.STATE_EXPIRED ||
+                        incoming.state == ImageTransferEntity.STATE_EXPIRED -> ImageTransferEntity.STATE_EXPIRED
                     incoming.updatedAt > existing.updatedAt -> incoming.state
                     else -> existing.state
                 }
