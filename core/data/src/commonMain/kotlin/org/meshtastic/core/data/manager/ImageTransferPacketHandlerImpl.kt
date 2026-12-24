@@ -39,6 +39,7 @@ import org.meshtastic.core.repository.ImageTransferPacketPacer
 import org.meshtastic.core.repository.ImageTransferPacedDispatch
 import org.meshtastic.core.repository.NodeManager
 import org.meshtastic.core.repository.RadioInterfaceService
+import org.meshtastic.core.repository.RadioSessionContext
 import org.meshtastic.core.repository.images.ImageTransferProtocol
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
@@ -749,3 +750,11 @@ internal fun remainingRecoveryMask(localMissingMask: Int, observedMask: Int, fra
     require(observedMask >= 0 && observedMask and allowedMask.inv() == 0)
     return localMissingMask and observedMask.inv()
 }
+
+/** Resolves the local node number only for the exact radio session identity. */
+internal fun localNodeNumForImageSessionIdentity(
+    session: RadioSessionContext,
+    identity: ConnectionIdentity?,
+): Int? = identity
+    ?.takeIf { it.address == session.address && it.sessionGeneration == session.generation }
+    ?.nodeNum

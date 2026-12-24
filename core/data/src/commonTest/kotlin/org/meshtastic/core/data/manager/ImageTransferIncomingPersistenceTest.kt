@@ -16,14 +16,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** Pure guard shared by the receive path and regression tests. */
-internal fun localNodeNumForImageSessionIdentity(
-    session: RadioSessionContext,
-    identity: ConnectionIdentity?,
-): Int? = identity
-    ?.takeIf { it.address == session.address && it.sessionGeneration == session.generation }
-    ?.nodeNum
-
 class ImageTransferIncomingPersistenceTest {
     @Test
     fun localIdentityIsAcceptedOnlyForTheExactActiveSession() {
