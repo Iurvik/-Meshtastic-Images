@@ -167,6 +167,7 @@ class ImageTransferPacketHandlerImpl(
                 currentFragments.map { it.fragmentIndex },
             )
             val observationKey = RecoveryObservationKey(
+                address = address,
                 senderNode = senderNode,
                 imageId = imageId,
                 imageCrc32 = current.imageCrc32,
@@ -282,7 +283,7 @@ class ImageTransferPacketHandlerImpl(
         }
         // Every receiver listens to the broadcast, not only the original sender. Remember the
         // requested mask so peers can suppress duplicate requests or ask only for uncovered bits.
-        observeRecoveryRequest(request)
+        observeRecoveryRequest(request, address)
 
         val nodeNum = nodeManager.myNodeNum.value ?: return
         val senderNode = nodeNum.toLong() and UINT32_MAX
@@ -463,8 +464,9 @@ class ImageTransferPacketHandlerImpl(
         }
     }
 
-    private fun observeRecoveryRequest(request: ImageTransferProtocol.RecoveryRequest) {
+    private fun observeRecoveryRequest(request: ImageTransferProtocol.RecoveryRequest, address: String) {
         val key = RecoveryObservationKey(
+            address = address,
             senderNode = request.targetSenderNode,
             imageId = request.imageId,
             imageCrc32 = request.imageCrc32,
@@ -485,6 +487,7 @@ class ImageTransferPacketHandlerImpl(
     }
 
     private data class RecoveryObservationKey(
+        val address: String,
         val senderNode: Long,
         val imageId: Long,
         val imageCrc32: Long,
