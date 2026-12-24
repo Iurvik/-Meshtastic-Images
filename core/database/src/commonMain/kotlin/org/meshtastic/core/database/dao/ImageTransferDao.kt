@@ -21,7 +21,7 @@ import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 
 private const val MAX_INCOMPLETE_INCOMING_TRANSFERS = 32
 private const val MAX_INCOMPLETE_INCOMING_TRANSFERS_PER_SENDER = 4
-private const val INCOMING_TRANSFER_ADMISSION_REJECTED = -2L
+const val INCOMING_TRANSFER_ADMISSION_REJECTED = -2L
 
 @Dao
 interface ImageTransferDao {

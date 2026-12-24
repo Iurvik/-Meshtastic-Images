@@ -28,6 +28,7 @@ import org.meshtastic.core.common.di.ServiceScope
 import org.meshtastic.core.common.util.handledLaunch
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
+import org.meshtastic.core.database.dao.INCOMING_TRANSFER_ADMISSION_REJECTED
 import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
@@ -202,10 +203,16 @@ class ImageTransferPacketHandlerImpl(
                 incomingPersistenceMutex.withLock {
                     var terminalConflict = false
                     try {
-                        retryIncomingImagePersistence {
+                        val savedTransferId = retryIncomingImagePersistence {
                             databaseProvider.withDbForAddress(address) { db ->
                                 db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
                             } ?: throw IllegalStateException("No active database for incoming image fragment")
+                        }
+                        if (savedTransferId == INCOMING_TRANSFER_ADMISSION_REJECTED) {
+                            Logger.w {
+                                "Rejecting incoming image transfer at admission quota: sender=$senderNode imageId=${fragment.imageId}"
+                            }
+                            return@withLock
                         }
                     } catch (exception: IllegalArgumentException) {
                         // Metadata or same-index byte conflicts are terminal for this transfer identity.
