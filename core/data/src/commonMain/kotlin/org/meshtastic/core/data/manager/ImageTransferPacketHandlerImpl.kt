@@ -248,6 +248,7 @@ class ImageTransferPacketHandlerImpl(
                         }
                     }
                 }
+            }
         } finally {
             releaseIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)
         }
