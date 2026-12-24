@@ -350,7 +350,8 @@ class ImageTransferPacketHandlerImpl(
                 // One worker per transfer. If another fragment arrives during either wait,
                 // restart the quiet period instead of creating another timer coroutine.
                 var quietObservedAt = observedAt
-                val current = while (true) {
+                var stableTransfer: ImageTransferEntity? = null
+                while (stableTransfer == null) {
                     delay(RECOVERY_QUIET_PERIOD_MILLIS)
                     val initial = retryIncomingImagePersistence {
                         databaseProvider.withDbForAddress(address) { db ->
@@ -388,8 +389,9 @@ class ImageTransferPacketHandlerImpl(
                         quietObservedAt = candidate.lastFragmentAt
                         continue
                     }
-                    break candidate
+                    stableTransfer = candidate
                 }
+                val current = stableTransfer
                 val currentFragments = retryIncomingImagePersistence {
                     databaseProvider.withDbForAddress(address) { db ->
                         db.imageTransferDao().getFragments(senderNode, imageId)
