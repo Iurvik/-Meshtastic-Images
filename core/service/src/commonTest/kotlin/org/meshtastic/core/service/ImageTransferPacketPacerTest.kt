@@ -76,7 +76,7 @@ class ImageTransferPacketPacerTest {
             }
         }
         runCurrent()
-        assertEquals(emptyList(), dispatchTimes)
+        assertEquals(emptyList<Long>(), dispatchTimes)
         advanceTimeBy(10_000L)
         runCurrent()
         assertEquals(listOf(10_000L), dispatchTimes)
