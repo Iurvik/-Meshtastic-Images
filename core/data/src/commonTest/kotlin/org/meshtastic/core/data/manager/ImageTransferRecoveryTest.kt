@@ -71,7 +71,6 @@ class ImageTransferRecoveryTest {
             address = "radio-A",
             senderNode = 123L,
             imageId = 456L,
-            observedAt = 1_000L,
         )
         val once = addIncomingRecoverySchedule(emptySet(), key)
         val twice = addIncomingRecoverySchedule(once, key)
@@ -81,18 +80,20 @@ class ImageTransferRecoveryTest {
     }
 
     @Test
-    fun aNewFragmentTimestampGetsItsOwnRecoveryTimer() {
-        val first = ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey(
+    fun oneTransferIdentityOwnsOnlyOneRecoveryTimerAcrossNewFragments() {
+        val firstArrival = ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey(
             address = "radio-A",
             senderNode = 123L,
             imageId = 456L,
-            observedAt = 1_000L,
         )
-        val nextFragment = first.copy(observedAt = 2_000L)
+        val laterArrival = firstArrival.copy()
 
-        val scheduled = addIncomingRecoverySchedule(addIncomingRecoverySchedule(emptySet(), first), nextFragment)
+        val scheduled = addIncomingRecoverySchedule(
+            addIncomingRecoverySchedule(emptySet(), firstArrival),
+            laterArrival,
+        )
 
-        assertEquals(setOf(first, nextFragment), scheduled)
+        assertEquals(setOf(firstArrival), scheduled)
     }
 
 }
