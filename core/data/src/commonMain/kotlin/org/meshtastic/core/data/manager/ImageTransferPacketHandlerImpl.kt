@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import okio.ByteString.Companion.toByteString
 import org.meshtastic.core.common.di.ServiceScope
@@ -55,6 +56,33 @@ class ImageTransferPacketHandlerImpl(
     /** Recovery requests heard from peers, keyed by the exact transfer and recovery round. */
     private val observedRecoveryRequests = MutableStateFlow<Map<RecoveryObservationKey, RecoveryObservation>>(emptyMap())
     private val incomingPersistenceMutex = Mutex()
+
+    init {
+        // Incomplete incoming transfers survive process death in Room. Re-arm their recovery timers
+        // whenever a radio session becomes available so a restart cannot strand a partial image.
+        scope.handledLaunch {
+            radioInterfaceService.activeSession.collectLatest { session ->
+                if (session != null && radioInterfaceService.isSessionActive(session)) {
+                    val address = session.address
+                    val incomplete = retryIncomingImagePersistence {
+                        databaseProvider.withDbForAddress(address) { db ->
+                            db.imageTransferDao()
+                                .getTransfersByState(ImageTransferEntity.STATE_IN_PROGRESS)
+                                .filterNot { it.isOutgoing }
+                        } ?: throw IllegalStateException("No active database while resuming image recovery")
+                    }
+                    incomplete.forEach { transfer ->
+                        scheduleIncomingRecovery(
+                            senderNode = transfer.senderNode,
+                            imageId = transfer.imageId,
+                            observedAt = transfer.lastFragmentAt,
+                            address = address,
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
         val address = radioInterfaceService.activeSession.value?.address ?: return
