@@ -19,6 +19,7 @@ import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.NodeAddress
 import org.meshtastic.core.repository.ImageTransferQueueRepository
 import org.meshtastic.core.repository.NodeManager
+import org.meshtastic.core.repository.RadioInterfaceService
 import kotlin.random.Random
 
 /** Validates codec output and atomically stores a complete outgoing transfer in the active device database. */
@@ -27,6 +28,7 @@ import kotlin.random.Random
 class ImageTransferQueueRepositoryImpl(
     private val databaseProvider: DatabaseProvider,
     private val nodeManager: NodeManager,
+    private val radioInterfaceService: RadioInterfaceService,
 ) : ImageTransferQueueRepository {
 
     override suspend fun enqueue(contactKey: String, encodedFragments: List<ByteArray>): Long {
@@ -39,7 +41,18 @@ class ImageTransferQueueRepositoryImpl(
         }
         val encodedSize = encodedFragments.sumOf { it.size }
         require(encodedSize in 1..MAX_ENCODED_SIZE) { "Encoded image is too large" }
+        // Bind the sender identity and durable outbox write to one radio session. Reading the
+        // global node number and current database independently can otherwise pair device A's
+        // node ID with device B's database during a fast selection change.
+        val session = requireNotNull(radioInterfaceService.activeSession.value) {
+            "No active radio session is available for image transfer"
+        }
+        check(radioInterfaceService.isSessionActive(session)) { "Radio session is no longer active" }
         val localNode = requireNotNull(nodeManager.myNodeNum.value) { "Local node identity is not ready" }
+        check(
+            radioInterfaceService.activeSession.value == session &&
+                radioInterfaceService.isSessionActive(session),
+        ) { "Radio session changed while preparing image transfer" }
         val senderNode = localNode.toLong() and UINT32_MAX
         val now = nowMillis
         val imageCrc32 = crc32(encodedFragments)
@@ -67,9 +80,9 @@ class ImageTransferQueueRepositoryImpl(
                     updatedAt = now,
                 )
             }
-            val inserted = databaseProvider.withDb { db ->
+            val inserted = databaseProvider.withDbForAddress(session.address) { db ->
                 db.imageTransferDao().insertOutgoingTransfer(transfer, fragments)
-            } ?: error("No active database is available for image transfer")
+            } ?: error("No database is available for the active image-transfer session")
             if (inserted) return candidate
         }
         error("Could not allocate a unique image ID")
