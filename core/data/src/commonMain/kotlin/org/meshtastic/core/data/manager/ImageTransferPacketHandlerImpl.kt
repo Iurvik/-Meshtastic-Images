@@ -339,7 +339,7 @@ class ImageTransferPacketHandlerImpl(
 
     /** Waits for a quiet incomplete transfer, then broadcasts a bounded recovery request. */
     private fun scheduleIncomingRecovery(senderNode: Long, imageId: Long, observedAt: Long, address: String) {
-        val scheduleKey = IncomingRecoveryScheduleKey(address, senderNode, imageId, observedAt)
+        val scheduleKey = IncomingRecoveryScheduleKey(address, senderNode, imageId)
         while (true) {
             val current = scheduledIncomingRecoveries.value
             if (scheduleKey in current) return
@@ -347,32 +347,49 @@ class ImageTransferPacketHandlerImpl(
         }
         scope.handledLaunch {
             try {
-                delay(RECOVERY_QUIET_PERIOD_MILLIS)
-                val initial = retryIncomingImagePersistence {
-                    databaseProvider.withDbForAddress(address) { db ->
-                        db.imageTransferDao().getTransfer(senderNode, imageId)
+                // One worker per transfer. If another fragment arrives during either wait,
+                // restart the quiet period instead of creating another timer coroutine.
+                var quietObservedAt = observedAt
+                val current = while (true) {
+                    delay(RECOVERY_QUIET_PERIOD_MILLIS)
+                    val initial = retryIncomingImagePersistence {
+                        databaseProvider.withDbForAddress(address) { db ->
+                            db.imageTransferDao().getTransfer(senderNode, imageId)
+                        }
+                    } ?: return@handledLaunch
+                    if (initial.isOutgoing || initial.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+                        initial.recoveryRound >= MAX_RECOVERY_ROUNDS
+                    ) return@handledLaunch
+                    if (initial.lastFragmentAt != quietObservedAt) {
+                        quietObservedAt = initial.lastFragmentAt
+                        continue
                     }
-                } ?: return@handledLaunch
-                if (initial.isOutgoing || initial.state != ImageTransferEntity.STATE_IN_PROGRESS ||
-                    initial.lastFragmentAt != observedAt || initial.recoveryRound >= MAX_RECOVERY_ROUNDS
-                ) return@handledLaunch
-                val initialFragments = retryIncomingImagePersistence {
-                    databaseProvider.withDbForAddress(address) { db ->
-                        db.imageTransferDao().getFragments(senderNode, imageId)
-                    }
-                } ?: return@handledLaunch
-                val initialMask = imageMissingFragmentMask(initial.fragmentCount, initialFragments.map { it.fragmentIndex })
-                if (initialMask == 0) return@handledLaunch
+                    val initialFragments = retryIncomingImagePersistence {
+                        databaseProvider.withDbForAddress(address) { db ->
+                            db.imageTransferDao().getFragments(senderNode, imageId)
+                        }
+                    } ?: return@handledLaunch
+                    val initialMask = imageMissingFragmentMask(
+                        initial.fragmentCount,
+                        initialFragments.map { it.fragmentIndex },
+                    )
+                    if (initialMask == 0) return@handledLaunch
 
-                delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
-                val current = retryIncomingImagePersistence {
-                    databaseProvider.withDbForAddress(address) { db ->
-                        db.imageTransferDao().getTransfer(senderNode, imageId)
+                    delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
+                    val candidate = retryIncomingImagePersistence {
+                        databaseProvider.withDbForAddress(address) { db ->
+                            db.imageTransferDao().getTransfer(senderNode, imageId)
+                        }
+                    } ?: return@handledLaunch
+                    if (candidate.isOutgoing || candidate.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+                        candidate.recoveryRound >= MAX_RECOVERY_ROUNDS
+                    ) return@handledLaunch
+                    if (candidate.lastFragmentAt != quietObservedAt) {
+                        quietObservedAt = candidate.lastFragmentAt
+                        continue
                     }
-                } ?: return@handledLaunch
-                if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
-                    current.lastFragmentAt != observedAt || current.recoveryRound >= MAX_RECOVERY_ROUNDS
-                ) return@handledLaunch
+                    break candidate
+                }
                 val currentFragments = retryIncomingImagePersistence {
                     databaseProvider.withDbForAddress(address) { db ->
                         db.imageTransferDao().getFragments(senderNode, imageId)
@@ -708,7 +725,6 @@ class ImageTransferPacketHandlerImpl(
         val address: String,
         val senderNode: Long,
         val imageId: Long,
-        val observedAt: Long,
     )
 
     private data class RecoveryObservationKey(
