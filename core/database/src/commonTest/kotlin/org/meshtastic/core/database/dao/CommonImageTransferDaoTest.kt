@@ -625,14 +625,14 @@ abstract class CommonImageTransferDaoTest {
             ),
         )
 
-        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b011, 20L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b011, 10L, 20L))
         assertEquals(0, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b001, 0, 21L))
         assertEquals(1, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b011, 0, 22L))
         assertEquals(0, dao.getTransfer(123L, 456L)?.recoveryRound)
         assertEquals(0, dao.getTransfer(123L, 456L)?.requestedMask)
 
-        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b101, 23L))
-        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 2, 0b010, 24L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b101, 10L, 23L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 2, 0b010, 10L, 24L))
         assertEquals(0, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b101, 0, 25L))
         assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
         assertEquals(0b010, dao.getTransfer(123L, 456L)?.requestedMask)
