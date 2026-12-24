@@ -488,7 +488,7 @@ class ImageTransferPacketHandlerImpl(
                 } catch (cancelled: CancellationException) {
                     // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
                     if (!dispatchStarted) {
-                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
+                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask, current.lastFragmentAt)
                     }
                     throw cancelled
                 } catch (exception: Exception) {
@@ -515,6 +515,19 @@ class ImageTransferPacketHandlerImpl(
                 }
             } finally {
                 scheduledIncomingRecoveries.update { it - scheduleKey }
+                // A fragment may arrive while this worker owns the schedule key. Re-arm only
+                // after releasing that key, otherwise the newer fragment can lose its timer.
+                val latest = retryIncomingImagePersistence {
+                    databaseProvider.withDbForAddress(address) { db ->
+                        db.imageTransferDao().getTransfer(senderNode, imageId)
+                    }
+                }
+                if (latest != null && !latest.isOutgoing &&
+                    latest.state == ImageTransferEntity.STATE_IN_PROGRESS &&
+                    latest.recoveryRound < MAX_RECOVERY_ROUNDS && latest.lastFragmentAt != quietObservedAt
+                ) {
+                    scheduleIncomingRecovery(senderNode, imageId, latest.lastFragmentAt, address)
+                }
             }
         }
     }
@@ -697,6 +710,7 @@ class ImageTransferPacketHandlerImpl(
         imageId: Long,
         round: Int,
         missingMask: Int,
+        expectedLastFragmentAt: Long,
     ) {
         withContext(NonCancellable) {
             retryIncomingImagePersistence {
@@ -707,6 +721,7 @@ class ImageTransferPacketHandlerImpl(
                         round = round,
                         requestedMask = missingMask,
                         previousRound = round - 1,
+                        expectedLastFragmentAt = expectedLastFragmentAt,
                         updatedAt = nowMillis,
                     )
                 } ?: throw IllegalStateException("No active database while releasing incoming recovery round")
