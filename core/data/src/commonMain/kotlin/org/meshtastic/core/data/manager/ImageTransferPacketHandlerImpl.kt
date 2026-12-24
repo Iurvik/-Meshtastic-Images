@@ -186,145 +186,145 @@ class ImageTransferPacketHandlerImpl(
         }
         scope.handledLaunch {
             try {
-            delay(RECOVERY_QUIET_PERIOD_MILLIS)
-            val initial = retryIncomingImagePersistence {
-                databaseProvider.withDbForAddress(address) { db ->
-                    db.imageTransferDao().getTransfer(senderNode, imageId)
-                }
-            } ?: return@handledLaunch
-            if (initial.isOutgoing || initial.state != ImageTransferEntity.STATE_IN_PROGRESS ||
-                initial.lastFragmentAt != observedAt || initial.recoveryRound >= MAX_RECOVERY_ROUNDS
-            ) return@handledLaunch
-            val initialFragments = retryIncomingImagePersistence {
-                databaseProvider.withDbForAddress(address) { db ->
-                    db.imageTransferDao().getFragments(senderNode, imageId)
-                }
-            } ?: return@handledLaunch
-            val initialMask = imageMissingFragmentMask(initial.fragmentCount, initialFragments.map { it.fragmentIndex })
-            if (initialMask == 0) return@handledLaunch
+                delay(RECOVERY_QUIET_PERIOD_MILLIS)
+                val initial = retryIncomingImagePersistence {
+                    databaseProvider.withDbForAddress(address) { db ->
+                        db.imageTransferDao().getTransfer(senderNode, imageId)
+                    }
+                } ?: return@handledLaunch
+                if (initial.isOutgoing || initial.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+                    initial.lastFragmentAt != observedAt || initial.recoveryRound >= MAX_RECOVERY_ROUNDS
+                ) return@handledLaunch
+                val initialFragments = retryIncomingImagePersistence {
+                    databaseProvider.withDbForAddress(address) { db ->
+                        db.imageTransferDao().getFragments(senderNode, imageId)
+                    }
+                } ?: return@handledLaunch
+                val initialMask = imageMissingFragmentMask(initial.fragmentCount, initialFragments.map { it.fragmentIndex })
+                if (initialMask == 0) return@handledLaunch
 
-            delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
-            val current = retryIncomingImagePersistence {
-                databaseProvider.withDbForAddress(address) { db ->
-                    db.imageTransferDao().getTransfer(senderNode, imageId)
-                }
-            } ?: return@handledLaunch
-            if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
-                current.lastFragmentAt != observedAt || current.recoveryRound >= MAX_RECOVERY_ROUNDS
-            ) return@handledLaunch
-            val currentFragments = retryIncomingImagePersistence {
-                databaseProvider.withDbForAddress(address) { db ->
-                    db.imageTransferDao().getFragments(senderNode, imageId)
-                }
-            } ?: return@handledLaunch
-            val locallyMissingMask = imageMissingFragmentMask(
-                current.fragmentCount,
-                currentFragments.map { it.fragmentIndex },
-            )
-            val observationKey = RecoveryObservationKey(
-                address = address,
-                senderNode = senderNode,
-                imageId = imageId,
-                imageCrc32 = current.imageCrc32,
-                fragmentCount = current.fragmentCount,
-                round = current.recoveryRound + 1,
-            )
-            val observedMask = observedRecoveryRequests.value[observationKey]
-                ?.takeIf { nowMillis - it.observedAt <= RECOVERY_OBSERVATION_RETENTION_MILLIS }
-                ?.missingMask ?: 0
-            val missingMask = remainingRecoveryMask(locallyMissingMask, observedMask, current.fragmentCount)
-            // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.
-            if (missingMask == 0) return@handledLaunch
-
-            val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address }
-                ?: return@handledLaunch
-            if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
-            val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
-            val nodeNum = nodeManager.myNodeNum.value ?: return@handledLaunch
-            val channel = try {
-                ContactKey(current.contactKey).channel
-            } catch (exception: IllegalArgumentException) {
-                Logger.w(exception) { "Cannot resolve channel for image recovery request $imageId" }
-                return@handledLaunch
-            }
-            val round = current.recoveryRound + 1
-            val claimed = retryIncomingImagePersistence {
-                databaseProvider.withDbForAddress(address) { db ->
-                    db.imageTransferDao().claimIncomingRecoveryRound(
-                        senderNode, imageId, round, missingMask, nowMillis,
-                    )
-                } ?: throw IllegalStateException("No active database while claiming incoming recovery round")
-            }
-            if (claimed == 0) return@handledLaunch
-
-            val requestPayload = ImageTransferProtocol.encodeRecoveryRequest(
-                ImageTransferProtocol.RecoveryRequest(
+                delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
+                val current = retryIncomingImagePersistence {
+                    databaseProvider.withDbForAddress(address) { db ->
+                        db.imageTransferDao().getTransfer(senderNode, imageId)
+                    }
+                } ?: return@handledLaunch
+                if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+                    current.lastFragmentAt != observedAt || current.recoveryRound >= MAX_RECOVERY_ROUNDS
+                ) return@handledLaunch
+                val currentFragments = retryIncomingImagePersistence {
+                    databaseProvider.withDbForAddress(address) { db ->
+                        db.imageTransferDao().getFragments(senderNode, imageId)
+                    }
+                } ?: return@handledLaunch
+                val locallyMissingMask = imageMissingFragmentMask(
+                    current.fragmentCount,
+                    currentFragments.map { it.fragmentIndex },
+                )
+                val observationKey = RecoveryObservationKey(
+                    address = address,
+                    senderNode = senderNode,
                     imageId = imageId,
-                    targetSenderNode = senderNode,
                     imageCrc32 = current.imageCrc32,
                     fragmentCount = current.fragmentCount,
-                    round = round,
-                    missingMask = missingMask,
-                ),
-            )
-            val data = Data.Builder().also {
-                it.portnum = PortNum.PRIVATE_APP
-                it.payload = requestPayload.toByteString()
-            }.build()
-            val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
-                ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
-            val packet = MeshPacket.Builder().also {
-                it.from = nodeNum
-                it.to = NodeAddress.NODENUM_BROADCAST
-                it.channel = channel
-                it.id = client.nextPacketId().raw
-                it.want_ack = false
-                it.hop_limit = hopLimit
-                it.decoded = data
-            }.build()
-            var dispatchStarted = false
-            val paced = try {
-                imageTransferPacketPacer.withPacedDispatch {
-                    val handle = radioInterfaceService.sendPaced(session, packet)
-                        ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
-                            value = null, admitted = false, dispatched = false,
-                        )
-                    if (!handle.awaitAdmission()) {
-                        return@withPacedDispatch ImageTransferPacedDispatch(
-                            value = handle, admitted = false, dispatched = false,
-                        )
-                    }
-                    dispatchStarted = true
-                    val dispatched = try {
-                        handle.awaitDispatch()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (exception: Exception) {
-                        Logger.w(exception) { "Image recovery request dispatch outcome is ambiguous" }
-                        true
-                    }
-                    ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+                    round = current.recoveryRound + 1,
+                )
+                val observedMask = observedRecoveryRequests.value[observationKey]
+                    ?.takeIf { nowMillis - it.observedAt <= RECOVERY_OBSERVATION_RETENTION_MILLIS }
+                    ?.missingMask ?: 0
+                val missingMask = remainingRecoveryMask(locallyMissingMask, observedMask, current.fragmentCount)
+                // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.
+                if (missingMask == 0) return@handledLaunch
+
+                val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address }
+                    ?: return@handledLaunch
+                if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
+                val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
+                val nodeNum = nodeManager.myNodeNum.value ?: return@handledLaunch
+                val channel = try {
+                    ContactKey(current.contactKey).channel
+                } catch (exception: IllegalArgumentException) {
+                    Logger.w(exception) { "Cannot resolve channel for image recovery request $imageId" }
+                    return@handledLaunch
                 }
-            } catch (cancelled: CancellationException) {
-                // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
-                if (!dispatchStarted) {
+                val round = current.recoveryRound + 1
+                val claimed = retryIncomingImagePersistence {
+                    databaseProvider.withDbForAddress(address) { db ->
+                        db.imageTransferDao().claimIncomingRecoveryRound(
+                            senderNode, imageId, round, missingMask, nowMillis,
+                        )
+                    } ?: throw IllegalStateException("No active database while claiming incoming recovery round")
+                }
+                if (claimed == 0) return@handledLaunch
+
+                val requestPayload = ImageTransferProtocol.encodeRecoveryRequest(
+                    ImageTransferProtocol.RecoveryRequest(
+                        imageId = imageId,
+                        targetSenderNode = senderNode,
+                        imageCrc32 = current.imageCrc32,
+                        fragmentCount = current.fragmentCount,
+                        round = round,
+                        missingMask = missingMask,
+                    ),
+                )
+                val data = Data.Builder().also {
+                    it.portnum = PortNum.PRIVATE_APP
+                    it.payload = requestPayload.toByteString()
+                }.build()
+                val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                    ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+                val packet = MeshPacket.Builder().also {
+                    it.from = nodeNum
+                    it.to = NodeAddress.NODENUM_BROADCAST
+                    it.channel = channel
+                    it.id = client.nextPacketId().raw
+                    it.want_ack = false
+                    it.hop_limit = hopLimit
+                    it.decoded = data
+                }.build()
+                var dispatchStarted = false
+                val paced = try {
+                    imageTransferPacketPacer.withPacedDispatch {
+                        val handle = radioInterfaceService.sendPaced(session, packet)
+                            ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                                value = null, admitted = false, dispatched = false,
+                            )
+                        if (!handle.awaitAdmission()) {
+                            return@withPacedDispatch ImageTransferPacedDispatch(
+                                value = handle, admitted = false, dispatched = false,
+                            )
+                        }
+                        dispatchStarted = true
+                        val dispatched = try {
+                            handle.awaitDispatch()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (exception: Exception) {
+                            Logger.w(exception) { "Image recovery request dispatch outcome is ambiguous" }
+                            true
+                        }
+                        ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+                    }
+                } catch (cancelled: CancellationException) {
+                    // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
+                    if (!dispatchStarted) {
+                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
+                    }
+                    throw cancelled
+                }
+                val handle = paced.value
+                if (!paced.admitted || !paced.dispatched || handle == null) {
                     releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
+                    return@handledLaunch
                 }
-                throw cancelled
-            }
-            val handle = paced.value
-            if (!paced.admitted || !paced.dispatched || handle == null) {
-                releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
-                return@handledLaunch
-            }
-            try {
-                // A queue receipt is local transport evidence, not confirmation that the sender received the request.
-                handle.awaitQueueReceipt()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (exception: Exception) {
-                Logger.w(exception) { "Image recovery request queue receipt unavailable for imageId=$imageId" }
-            }
+                try {
+                    // A queue receipt is local transport evidence, not confirmation that the sender received the request.
+                    handle.awaitQueueReceipt()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    Logger.w(exception) { "Image recovery request queue receipt unavailable for imageId=$imageId" }
+                }
             } finally {
                 scheduledIncomingRecoveries.update { it - scheduleKey }
             }
