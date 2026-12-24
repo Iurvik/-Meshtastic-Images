@@ -29,6 +29,33 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun incomingAdmissionQuotaRejectsNewTransfersButKeepsExistingTransfersWritable() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        fun transfer(sender: Long, imageId: Long) = ImageTransferEntity(senderNode = sender, imageId = imageId, fragmentCount = 2, encodedSize = 6, imageCrc32 = imageId, isOutgoing = false, contactKey = "node", createdAt = 100L, updatedAt = 100L, lastFragmentAt = 100L)
+        fun fragment(sender: Long, imageId: Long, index: Int) = ImageTransferFragmentEntity(senderNode = sender, imageId = imageId, fragmentIndex = index, fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_RECEIVED, updatedAt = 100L)
+        repeat(4) { index -> assertEquals(1L, dao.saveTransferWithFragment(transfer(123L, index.toLong()), fragment(123L, index.toLong(), 0))) }
+        assertEquals(-2L, dao.saveTransferWithFragment(transfer(123L, 99L), fragment(123L, 99L, 0)))
+        assertEquals(null, dao.getTransfer(123L, 99L))
+        assertEquals(1L, dao.saveTransferWithFragment(transfer(123L, 0L), fragment(123L, 0L, 1)))
+        assertEquals(listOf(0, 1), dao.getFragments(123L, 0L).map { it.fragmentIndex })
+        assertEquals(1L, dao.saveTransferWithFragment(transfer(456L, 99L), fragment(456L, 99L, 0)))
+    }
+
+    @Test
+    fun incomingAdmissionQuotaCapsTotalIncompleteTransfers() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        repeat(32) { index -> dao.insertTransfer(ImageTransferEntity(senderNode = 1000L + index, imageId = index.toLong(), fragmentCount = 1, encodedSize = 1, imageCrc32 = index.toLong(), isOutgoing = false, contactKey = "node", createdAt = 100L, updatedAt = 100L, lastFragmentAt = 100L)) }
+        val transfer = ImageTransferEntity(senderNode = 9999L, imageId = 1L, fragmentCount = 1, encodedSize = 1, imageCrc32 = 1L, isOutgoing = false, contactKey = "node", createdAt = 100L, updatedAt = 100L, lastFragmentAt = 100L)
+        val fragment = ImageTransferFragmentEntity(senderNode = 9999L, imageId = 1L, fragmentIndex = 0, fragmentData = byteArrayOf(1), status = ImageTransferFragmentEntity.STATUS_RECEIVED, updatedAt = 100L)
+        assertEquals(-2L, dao.saveTransferWithFragment(transfer, fragment))
+        assertEquals(32, dao.countIncompleteIncomingTransfers())
+        assertEquals(null, dao.getTransfer(9999L, 1L))
+    }
+    @Test
     fun partialIncomingTransferRemainsRecoverableAfterReconnect() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db

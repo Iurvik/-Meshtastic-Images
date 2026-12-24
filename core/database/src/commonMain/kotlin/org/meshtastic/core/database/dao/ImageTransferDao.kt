@@ -19,6 +19,10 @@ import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 
+private const val MAX_INCOMPLETE_INCOMING_TRANSFERS = 32
+private const val MAX_INCOMPLETE_INCOMING_TRANSFERS_PER_SENDER = 4
+private const val INCOMING_TRANSFER_ADMISSION_REJECTED = -2L
+
 @Dao
 interface ImageTransferDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -44,6 +48,12 @@ interface ImageTransferDao {
 
     @Update
     suspend fun updateTransfer(transfer: ImageTransferEntity)
+
+    @Query("SELECT COUNT(*) FROM image_transfer WHERE is_outgoing = 0 AND state = :state")
+    suspend fun countIncompleteIncomingTransfers(state: String = ImageTransferEntity.STATE_IN_PROGRESS): Int
+
+    @Query("SELECT COUNT(*) FROM image_transfer WHERE is_outgoing = 0 AND state = :state AND sender_node = :senderNode")
+    suspend fun countIncompleteIncomingTransfersForSender(senderNode: Long, state: String = ImageTransferEntity.STATE_IN_PROGRESS): Int
 
     @Query("SELECT * FROM image_transfer WHERE sender_node = :senderNode AND image_id = :imageId LIMIT 1")
     suspend fun getTransfer(senderNode: Long, imageId: Long): ImageTransferEntity?
@@ -375,6 +385,11 @@ interface ImageTransferDao {
         }
 
         if (existing == null) {
+            // Atomic admission; existing transfers remain writable at capacity.
+            if (!transfer.isOutgoing &&
+                (countIncompleteIncomingTransfers() >= MAX_INCOMPLETE_INCOMING_TRANSFERS ||
+                    countIncompleteIncomingTransfersForSender(transfer.senderNode) >= MAX_INCOMPLETE_INCOMING_TRANSFERS_PER_SENDER)
+            ) return INCOMING_TRANSFER_ADMISSION_REJECTED
             insertTransfer(transfer)
         } else {
             updateTransfer(
