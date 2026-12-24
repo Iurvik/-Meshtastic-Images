@@ -144,7 +144,7 @@ class ImageTransferPacketHandlerImpl(
                 databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().getFragments(senderNode, imageId)
                 }
-            }
+            } ?: return@handledLaunch
             val initialMask = imageMissingFragmentMask(initial.fragmentCount, initialFragments.map { it.fragmentIndex })
             if (initialMask == 0) return@handledLaunch
 
@@ -161,7 +161,7 @@ class ImageTransferPacketHandlerImpl(
                 databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().getFragments(senderNode, imageId)
                 }
-            }
+            } ?: return@handledLaunch
             val locallyMissingMask = imageMissingFragmentMask(
                 current.fragmentCount,
                 currentFragments.map { it.fragmentIndex },
@@ -328,7 +328,7 @@ class ImageTransferPacketHandlerImpl(
                         db.imageTransferDao().getFragment(senderNode, request.imageId, index)
                     }
                 }
-            }
+            } ?: return
             // The DAO claims only bits backed by durable fragment rows. If a row disappears between
             // claim and read, release the whole unsent batch rather than consuming the recovery round.
             if (fragments.size != indices.size) return
