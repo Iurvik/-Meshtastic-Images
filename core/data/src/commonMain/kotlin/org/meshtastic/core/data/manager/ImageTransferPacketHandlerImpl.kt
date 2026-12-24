@@ -709,21 +709,30 @@ internal fun addIncomingRecoverySchedule(
 
 /** Retries transient Room/database-switch failures without swallowing cancellation or protocol conflicts. */
 internal suspend fun <T> retryIncomingImagePersistence(
-    retryDelayMillis: Long = 1_000L,
+    retryDelayMillis: Long = 250L,
+    maxRetryDelayMillis: Long = 4_000L,
+    maxAttempts: Int = 5,
     operation: suspend () -> T,
 ): T {
     require(retryDelayMillis >= 0)
-    while (true) {
+    require(maxRetryDelayMillis >= 0)
+    require(maxAttempts > 0)
+
+    var currentDelayMillis = retryDelayMillis
+    repeat(maxAttempts) { attempt ->
         try {
             return operation()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (invalid: IllegalArgumentException) {
             throw invalid
-        } catch (_: Exception) {
-            delay(retryDelayMillis)
+        } catch (failure: Exception) {
+            if (attempt == maxAttempts - 1) throw failure
+            delay(currentDelayMillis)
+            currentDelayMillis = (currentDelayMillis * 2).coerceAtMost(maxRetryDelayMillis)
         }
     }
+    error("Unreachable persistence retry state")
 }
 
 /** Expands a validated missing-fragment bitmask in deterministic wire-index order. */

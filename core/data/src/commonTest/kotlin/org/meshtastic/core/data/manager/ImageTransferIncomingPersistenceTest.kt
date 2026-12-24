@@ -50,7 +50,7 @@ class ImageTransferIncomingPersistenceTest {
     fun transientDatabaseFailureIsRetriedUntilWriteSucceeds() = runTest {
         var attempts = 0
 
-        val result = retryIncomingImagePersistence(retryDelayMillis = 0) {
+        val result = retryIncomingImagePersistence(retryDelayMillis = 0, maxAttempts = 5) {
             attempts++
             if (attempts < 3) error("temporary database outage")
             "saved"
@@ -58,6 +58,32 @@ class ImageTransferIncomingPersistenceTest {
 
         assertEquals("saved", result)
         assertEquals(3, attempts)
+    }
+
+    @Test
+    fun permanentDatabaseFailureStopsAfterConfiguredAttempts() = runTest {
+        var attempts = 0
+
+        val failure = assertFailsWith<IllegalStateException> {
+            retryIncomingImagePersistence(
+                retryDelayMillis = 0,
+                maxRetryDelayMillis = 0,
+                maxAttempts = 4,
+            ) {
+                attempts++
+                throw IllegalStateException("database remains unavailable")
+            }
+        }
+
+        assertEquals("database remains unavailable", failure.message)
+        assertEquals(4, attempts)
+    }
+
+    @Test
+    fun invalidRetryConfigurationIsRejected() = runTest {
+        assertFailsWith<IllegalArgumentException> {
+            retryIncomingImagePersistence(maxAttempts = 0) { "unused" }
+        }
     }
 
     @Test
