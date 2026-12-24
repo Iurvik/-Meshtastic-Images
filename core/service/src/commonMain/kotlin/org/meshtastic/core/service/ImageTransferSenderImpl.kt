@@ -44,6 +44,9 @@ import org.meshtastic.sdk.RadioClient
  * Resume transfers that already dispatched an initial fragment before starting a new image.
  * Among transfers in the same class, preserve FIFO order.
  */
+/** Only fragment zero starts an image's initial transmission interval. */
+internal fun shouldRecordInitialImageDispatch(fragmentIndex: Int): Boolean = fragmentIndex == 0
+
 internal fun prioritizeImageTransfersForScheduling(
     transfers: List<ImageTransferEntity>,
 ): List<ImageTransferEntity> = transfers.sortedWith(
@@ -318,7 +321,7 @@ class ImageTransferSenderImpl(
                 null,
                 dispatchedAt,
             )
-            if (changed > 0) {
+            if (changed > 0 && shouldRecordInitialImageDispatch(fragment.fragmentIndex)) {
                 dao.recordInitialDispatch(transfer.senderNode, transfer.imageId, dispatchedAt, dispatchedAt)
             }
         } ?: error("No active database while persisting image fragment dispatch")

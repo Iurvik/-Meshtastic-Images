@@ -48,6 +48,13 @@ class ImageTransferSenderReliabilityTest {
     }
 
     @Test
+    fun onlyTheFirstFragmentRecordsAnInitialImageDispatch() {
+        assertEquals(true, shouldRecordInitialImageDispatch(fragmentIndex = 0))
+        assertEquals(false, shouldRecordInitialImageDispatch(fragmentIndex = 1))
+        assertEquals(false, shouldRecordInitialImageDispatch(fragmentIndex = 2))
+    }
+
+    @Test
     fun onlyExplicitNegativeReceiptsPermitFragmentRetry() {
         assertEquals(true, isImageFragmentRetryable(QueueReceipt.Rejected))
         assertEquals(true, isImageFragmentRetryable(QueueReceipt.NotDispatched))
