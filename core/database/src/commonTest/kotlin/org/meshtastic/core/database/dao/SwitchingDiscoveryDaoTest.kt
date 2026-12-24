@@ -215,6 +215,11 @@ class SwitchingDiscoveryDaoTest {
         override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? =
             if (writesAvailable) block(_currentDb.value) else null
 
+        override suspend fun <T> withDbForAddress(
+            address: String,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? = withDb(block)
+
         fun setWritesAvailable(available: Boolean) {
             writesAvailable = available
         }
