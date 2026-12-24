@@ -213,7 +213,7 @@ class RadioSessionProjection(
         nodeManager.updateNodeForSession(myNum, session) { node: Node -> node.copy(lastHeard = nowSeconds.toInt()) }
     }
 
-    private fun handlePacket(event: RadioSessionEvent.Packet, session: RadioSessionContext) {
+    private suspend fun handlePacket(event: RadioSessionEvent.Packet, session: RadioSessionContext) {
         radioInterfaceService.reportReceiveActivity()
         val myNodeNum = nodeManager.myNodeNum.value ?: return
         // A node DB replay keeps its absent rx_time; the phone's clock would make a never-heard node heard now.
@@ -247,7 +247,7 @@ class RadioSessionProjection(
             }
         }
         if (event.correlatedAdminResponse) applyCorrelatedAdminResponse(packet, myNodeNum, session)
-        dataHandler.value.handleReceivedData(packet, myNodeNum, session, log.uuid, logJob)
+        dataHandler.value.handleReceivedDataInSession(packet, myNodeNum, session, log.uuid, logJob)
     }
 
     /**

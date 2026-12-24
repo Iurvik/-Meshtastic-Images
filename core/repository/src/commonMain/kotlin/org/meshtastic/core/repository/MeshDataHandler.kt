@@ -41,6 +41,22 @@ interface MeshDataHandler {
     )
 
     /**
+     * Handles an inbound packet on the ordered SDK session collector.
+     *
+     * Implementations may suspend for durable protocol work so the SDK's bounded receive queue
+     * applies backpressure instead of spawning an unbounded number of session jobs.
+     */
+    suspend fun handleReceivedDataInSession(
+        packet: MeshPacket,
+        myNodeNum: Int,
+        session: RadioSessionContext,
+        logUuid: String? = null,
+        logInsertJob: Job? = null,
+    ) {
+        handleReceivedData(packet, myNodeNum, session, logUuid, logInsertJob)
+    }
+
+    /**
      * Settles the stored message or reaction a routing ACK or NAK names, from the SDK's report of it.
      *
      * @param report The SDK's reading of the `ROUTING_APP` packet.

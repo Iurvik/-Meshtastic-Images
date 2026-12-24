@@ -130,6 +130,36 @@ class MeshDataHandlerImpl(
         logInsertJob: Job?,
     ) {
         val dataPacket = dataMapper.toDataPacket(packet) ?: return
+        processReceivedDataPacket(packet, dataPacket, myNodeNum, session, logUuid, logInsertJob)
+    }
+
+    /**
+     * The session event collector awaits this method. Private image packets therefore backpressure the SDK's
+     * bounded sessionReceive queue while durable persistence is unavailable, rather than creating one coroutine
+     * per packet and allowing an unbounded in-memory backlog.
+     */
+    override suspend fun handleReceivedDataInSession(
+        packet: MeshPacket,
+        myNodeNum: Int,
+        session: RadioSessionContext,
+        logUuid: String?,
+        logInsertJob: Job?,
+    ) {
+        val dataPacket = dataMapper.toDataPacket(packet) ?: return
+        processReceivedDataPacket(packet, dataPacket, myNodeNum, session, logUuid, logInsertJob)
+        if (packet.decoded?.portnum == PortNum.PRIVATE_APP) {
+            imageTransferPacketHandler.handleReceived(packet, dataPacket.contactKey(myNodeNum))
+        }
+    }
+
+    private fun processReceivedDataPacket(
+        packet: MeshPacket,
+        dataPacket: DataPacket,
+        myNodeNum: Int,
+        session: RadioSessionContext,
+        logUuid: String?,
+        logInsertJob: Job?,
+    ) {
         dataPacket.status = MessageStatus.RECEIVED
 
         handleDataPacket(packet, dataPacket, myNodeNum, session, logUuid, logInsertJob)
@@ -207,11 +237,8 @@ class MeshDataHandlerImpl(
                 neighborInfoHandler.handleNeighborInfo(packet)
             }
 
-            PortNum.PRIVATE_APP -> {
-                radioInterfaceService.launchSessionWork(scope, session) {
-                    imageTransferPacketHandler.handleReceived(packet, dataPacket.contactKey(myNodeNum))
-                }
-            }
+            // PRIVATE_APP is awaited by handleReceivedDataInSession on the ordered SDK collector.
+            PortNum.PRIVATE_APP -> Unit
 
             PortNum.ATAK_PLUGIN,
             PortNum.ATAK_PLUGIN_V2,

@@ -19,8 +19,10 @@ package org.meshtastic.core.data.manager
 import dev.mokkery.MockMode
 import dev.mokkery.answering.calls
 import dev.mokkery.every
+import dev.mokkery.everySuspend
 import dev.mokkery.matcher.any
 import dev.mokkery.mock
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -231,7 +233,7 @@ class RadioSessionProjectionTest {
         .build()
 
     private fun capturingDataHandler(handled: MutableList<MeshPacket>) = mock<MeshDataHandler>(MockMode.autofill).also {
-        every { it.handleReceivedData(any(), any(), any(), any(), any()) } calls
+        everySuspend { it.handleReceivedDataInSession(any(), any(), any(), any(), any()) } calls
             { args ->
                 handled += args.arg<MeshPacket>(0)
             }
@@ -309,10 +311,34 @@ class RadioSessionProjectionTest {
     }
 
     @Test
+    fun `private app packet projection waits for durable image handling`() = runTest {
+        val dataHandler = mock<MeshDataHandler>(MockMode.autofill)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        everySuspend { dataHandler.handleReceivedDataInSession(any(), any(), any(), any(), any()) } calls {
+            started.complete(Unit)
+            release.await()
+        }
+        val harness = Harness(backgroundScope, dataHandler)
+        val packet =
+            loraPacket(hopStart = 3, hopLimit = 3, port = PortNum.PRIVATE_APP, payload = "MI".encodeUtf8())
+
+        val projection = launch { harness.packet(packet) }
+        runCurrent()
+
+        assertTrue(started.isCompleted, "the private packet must reach its awaited handler")
+        assertTrue(!projection.isCompleted, "the SDK event collector must wait instead of spawning detached work")
+
+        release.complete(Unit)
+        projection.join()
+        assertTrue(projection.isCompleted)
+    }
+
+    @Test
     fun `a queued image packet from the previous radio session never reaches the image router`() = runTest {
         val handledSessions = mutableListOf<RadioSessionContext>()
         val dataHandler = mock<MeshDataHandler>(MockMode.autofill)
-        every { dataHandler.handleReceivedData(any(), any(), any(), any(), any()) } calls
+        everySuspend { dataHandler.handleReceivedDataInSession(any(), any(), any(), any(), any()) } calls
             { args -> handledSessions += args.arg<RadioSessionContext>(2) }
         val harness = Harness(backgroundScope, dataHandler)
         val previousSession = harness.session
