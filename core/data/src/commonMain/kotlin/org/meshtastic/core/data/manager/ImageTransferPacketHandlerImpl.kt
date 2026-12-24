@@ -431,7 +431,7 @@ class ImageTransferPacketHandlerImpl(
                 val claimed = retryIncomingImagePersistence {
                     databaseProvider.withDbForAddress(address) { db ->
                         db.imageTransferDao().claimIncomingRecoveryRound(
-                            senderNode, imageId, round, missingMask, nowMillis,
+                            senderNode, imageId, round, missingMask, current.lastFragmentAt, nowMillis,
                         )
                     } ?: throw IllegalStateException("No active database while claiming incoming recovery round")
                 }

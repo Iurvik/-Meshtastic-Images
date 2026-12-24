@@ -56,6 +56,55 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(32, dao.countIncompleteIncomingTransfers())
         assertEquals(null, dao.getTransfer(9999L, 1L))
     }
+
+    @Test
+    fun incomingRecoveryClaimFailsWhenANewerFragmentArrivedAfterTheQuietPeriod() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 3,
+            encodedSize = 9,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 200L,
+            lastFragmentAt = 200L,
+        )
+        dao.insertTransfer(transfer)
+
+        // The worker observed timestamp 200, but a new fragment was persisted before its claim.
+        dao.updateTransfer(transfer.copy(updatedAt = 300L, lastFragmentAt = 300L))
+
+        assertEquals(
+            0,
+            dao.claimIncomingRecoveryRound(
+                senderNode = 123L,
+                imageId = 456L,
+                round = 1,
+                requestedMask = 0b110,
+                expectedLastFragmentAt = 200L,
+                updatedAt = 400L,
+            ),
+        )
+        assertEquals(0, requireNotNull(dao.getTransfer(123L, 456L)).recoveryRound)
+        assertEquals(
+            1,
+            dao.claimIncomingRecoveryRound(
+                senderNode = 123L,
+                imageId = 456L,
+                round = 1,
+                requestedMask = 0b110,
+                expectedLastFragmentAt = 300L,
+                updatedAt = 400L,
+            ),
+        )
+        assertEquals(1, requireNotNull(dao.getTransfer(123L, 456L)).recoveryRound)
+    }
+
     @Test
     fun partialIncomingTransferRemainsRecoverableAfterReconnect() = runTest {
         val db = getInMemoryDatabaseBuilder().build()

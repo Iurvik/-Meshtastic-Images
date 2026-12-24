@@ -249,13 +249,14 @@ interface ImageTransferDao {
     @Query(
         "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
             "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 0 " +
-            "AND state = :inProgressState AND recovery_round < :round",
+            "AND state = :inProgressState AND recovery_round < :round AND last_fragment_at = :expectedLastFragmentAt",
     )
     suspend fun claimIncomingRecoveryRound(
         senderNode: Long,
         imageId: Long,
         round: Int,
         requestedMask: Int,
+        expectedLastFragmentAt: Long,
         updatedAt: Long,
         inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
     ): Int
