@@ -28,7 +28,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.ByteString
@@ -332,6 +334,32 @@ class RadioSessionProjectionTest {
         release.complete(Unit)
         projection.join()
         assertTrue(projection.isCompleted)
+    }
+
+    @Test
+    fun `a timed out private image packet does not block later packets in the session`() = runTest {
+        var handledPackets = 0
+        val dataHandler = mock<MeshDataHandler>(MockMode.autofill)
+        everySuspend { dataHandler.handleReceivedDataInSession(any(), any(), any(), any(), any()) } calls {
+            handledPackets++
+            if (handledPackets == 1) awaitCancellation()
+        }
+        val harness = Harness(backgroundScope, dataHandler)
+        val first = launch {
+            harness.packet(loraPacket(hopStart = 3, hopLimit = 3, port = PortNum.PRIVATE_APP, payload = "MI".encodeUtf8()))
+        }
+        runCurrent()
+        assertEquals(1, handledPackets)
+        assertFalse(first.isCompleted, "the first packet must remain awaited while its handler is stalled")
+
+        advanceTimeBy(120_000L)
+        runCurrent()
+        first.join()
+        assertTrue(first.isCompleted, "the two-minute handler ceiling must release the receive pipeline")
+
+        harness.packet(loraPacket(hopStart = 3, hopLimit = 3, port = PortNum.PRIVATE_APP, payload = "MI-next".encodeUtf8()))
+        runCurrent()
+        assertEquals(2, handledPackets, "a later packet must still reach the handler after the timeout")
     }
 
     @Test
