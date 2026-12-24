@@ -515,19 +515,27 @@ class ImageTransferPacketHandlerImpl(
                     Logger.w(exception) { "Image recovery request queue receipt unavailable for imageId=$imageId" }
                 }
             } finally {
-                scheduledIncomingRecoveries.update { it - scheduleKey }
-                // A fragment may arrive while this worker owns the schedule key. Re-arm only
-                // after releasing that key, otherwise the newer fragment can lose its timer.
-                val latest = retryIncomingImagePersistence {
-                    databaseProvider.withDbForAddress(address) { db ->
-                        db.imageTransferDao().getTransfer(senderNode, imageId)
+                // Cancellation must not interrupt schedule-key cleanup or the final durable-state
+                // check: a newer fragment may have arrived while this worker owned the key.
+                withContext(NonCancellable) {
+                    scheduledIncomingRecoveries.update { it - scheduleKey }
+                    try {
+                        val latest = retryIncomingImagePersistence {
+                            databaseProvider.withDbForAddress(address) { db ->
+                                db.imageTransferDao().getTransfer(senderNode, imageId)
+                            }
+                        }
+                        if (latest != null && !latest.isOutgoing &&
+                            latest.state == ImageTransferEntity.STATE_IN_PROGRESS &&
+                            latest.recoveryRound < MAX_RECOVERY_ROUNDS && latest.lastFragmentAt != quietObservedAt
+                        ) {
+                            scheduleIncomingRecovery(senderNode, imageId, latest.lastFragmentAt, address)
+                        }
+                    } catch (exception: Exception) {
+                        Logger.w(exception) {
+                            "Unable to re-arm incoming image recovery after worker completion for imageId=$imageId"
+                        }
                     }
-                }
-                if (latest != null && !latest.isOutgoing &&
-                    latest.state == ImageTransferEntity.STATE_IN_PROGRESS &&
-                    latest.recoveryRound < MAX_RECOVERY_ROUNDS && latest.lastFragmentAt != quietObservedAt
-                ) {
-                    scheduleIncomingRecovery(senderNode, imageId, latest.lastFragmentAt, address)
                 }
             }
         }
