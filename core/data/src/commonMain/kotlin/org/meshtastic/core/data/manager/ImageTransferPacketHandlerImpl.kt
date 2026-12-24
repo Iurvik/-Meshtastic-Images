@@ -640,6 +640,11 @@ class ImageTransferPacketHandlerImpl(
                     // Once awaitDispatch starts, cancellation is ambiguous: keep this bit claimed.
                     if (dispatchStarted) unsentMask = unsentMask and fragmentBit.inv()
                     throw cancelled
+                } catch (exception: Exception) {
+                    // A failure after dispatch begins has an ambiguous outcome; never resend that fragment.
+                    if (dispatchStarted) unsentMask = unsentMask and fragmentBit.inv()
+                    Logger.w(exception) { "Recovery fragment dispatch failed; releasing only definitely unsent fragments" }
+                    return
                 }
                 val handle = paced.value
                 if (handle == null || !paced.admitted || !paced.dispatched) return
