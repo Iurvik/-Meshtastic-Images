@@ -64,19 +64,14 @@ class ImageTransferPacketHandlerImpl(
             radioInterfaceService.activeSession.collectLatest { session ->
                 if (session != null && radioInterfaceService.isSessionActive(session)) {
                     val address = session.address
-                    // Keep the per-device transfer store bounded while honoring the protocol's
-                    // 24-hour recovery/outbox retention window. collectLatest cancels this loop
-                    // as soon as the active radio session changes.
-                    while (radioInterfaceService.isSessionActive(session)) {
-                        val cutoff = nowMillis - TRANSFER_RETENTION_MILLIS
-                        val deleted = retryIncomingImagePersistence {
-                            databaseProvider.withDbForAddress(address) { db ->
-                                db.imageTransferDao().deleteExpiredTransfers(cutoff)
-                            } ?: throw IllegalStateException("No active database while pruning image transfers")
-                        }
-                        if (deleted > 0) Logger.i { "Pruned $deleted expired image transfers for radio $address" }
-                        delay(TRANSFER_CLEANUP_INTERVAL_MILLIS)
+                    // Run one cleanup immediately, then keep it periodic for this radio session.
+                    val cutoff = nowMillis - TRANSFER_RETENTION_MILLIS
+                    val deleted = retryIncomingImagePersistence {
+                        databaseProvider.withDbForAddress(address) { db ->
+                            db.imageTransferDao().deleteExpiredTransfers(cutoff)
+                        } ?: throw IllegalStateException("No active database while pruning image transfers")
                     }
+                    if (deleted > 0) Logger.i { "Pruned $deleted expired image transfers for radio $address" }
                     val incomplete = retryIncomingImagePersistence {
                         databaseProvider.withDbForAddress(address) { db ->
                             db.imageTransferDao()
@@ -91,6 +86,17 @@ class ImageTransferPacketHandlerImpl(
                             observedAt = transfer.lastFragmentAt,
                             address = address,
                         )
+                    }
+
+                    while (radioInterfaceService.isSessionActive(session)) {
+                        delay(TRANSFER_CLEANUP_INTERVAL_MILLIS)
+                        val cleanupCutoff = nowMillis - TRANSFER_RETENTION_MILLIS
+                        val pruned = retryIncomingImagePersistence {
+                            databaseProvider.withDbForAddress(address) { db ->
+                                db.imageTransferDao().deleteExpiredTransfers(cleanupCutoff)
+                            } ?: throw IllegalStateException("No active database while pruning image transfers")
+                        }
+                        if (pruned > 0) Logger.i { "Pruned $pruned expired image transfers for radio $address" }
                     }
                 }
             }
