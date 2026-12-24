@@ -87,6 +87,31 @@ class ImageTransferIncomingPersistenceTest {
     }
 
     @Test
+    fun identicalPendingPacketsAreCoalescedButConflictingPacketsAreNot() {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Set<IncomingFragmentPersistenceKey>>(emptySet())
+        val key = IncomingFragmentPersistenceKey(
+            address = "radio-A",
+            senderNode = 42L,
+            imageId = 7L,
+            fragmentIndex = 0,
+            fragmentCount = 2,
+            encodedSize = 100,
+            imageCrc32 = 123L,
+            contactKey = "contact",
+            fragmentData = okio.ByteString.encodeUtf8("fragment"),
+        )
+
+        assertEquals(true, claimIncomingFragmentPersistence(pending, key))
+        assertEquals(false, claimIncomingFragmentPersistence(pending, key))
+        val conflicting = key.copy(fragmentData = okio.ByteString.encodeUtf8("different"))
+        assertEquals(true, claimIncomingFragmentPersistence(pending, conflicting))
+
+        releaseIncomingFragmentPersistence(pending, key)
+        assertEquals(true, claimIncomingFragmentPersistence(pending, key))
+        assertEquals(setOf(key, conflicting), pending.value)
+    }
+
+    @Test
     fun persistenceRetriesAfterBoundedBatchFailsWhileSessionRemainsActive() = runTest {
         var attempts = 0
 

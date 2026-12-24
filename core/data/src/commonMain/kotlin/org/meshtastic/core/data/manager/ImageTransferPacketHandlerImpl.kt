@@ -60,6 +60,8 @@ class ImageTransferPacketHandlerImpl(
     /** Recovery requests heard from peers, keyed by the exact transfer and recovery round. */
     private val observedRecoveryRequests = MutableStateFlow<Map<RecoveryObservationKey, RecoveryObservation>>(emptyMap())
     private val incomingPersistenceMutex = Mutex()
+    // Exact duplicate packets share one persistence job while Room is unavailable.
+    private val pendingIncomingFragments = MutableStateFlow<Set<IncomingFragmentPersistenceKey>>(emptySet())
     private val scheduledIncomingRecoveries = MutableStateFlow<Set<IncomingRecoveryScheduleKey>>(emptySet())
 
     init {
@@ -175,13 +177,29 @@ class ImageTransferPacketHandlerImpl(
             updatedAt = timestamp,
         )
 
+        // Coalesce identical packets while Room is unavailable. Different bytes or metadata for
+        // the same transfer/index still get their own job so the DAO can detect a protocol conflict.
+        val persistenceKey = IncomingFragmentPersistenceKey(
+            address = address,
+            senderNode = senderNode,
+            imageId = fragment.imageId,
+            fragmentIndex = fragment.fragmentIndex,
+            fragmentCount = fragment.fragmentCount,
+            encodedSize = fragment.encodedSize,
+            imageCrc32 = fragment.imageCrc32,
+            contactKey = contactKey,
+            fragmentData = fragment.fragmentData,
+        )
+        if (!claimIncomingFragmentPersistence(persistenceKey)) return
+
         // Keep the validated packet in this service-scoped job until Room accepts it. Each bounded
         // retry batch releases the mutex before backing off, so one unavailable database cannot
         // permanently block other incoming transfers.
         scope.handledLaunch {
-            retryIncomingImagePersistenceWhileActive(
-                isActive = { radioInterfaceService.isSessionActive(session) },
-            ) {
+            try {
+                retryIncomingImagePersistenceWhileActive(
+                    isActive = { radioInterfaceService.isSessionActive(session) },
+                ) {
                 incomingPersistenceMutex.withLock {
                     var terminalConflict = false
                     try {
@@ -231,6 +249,9 @@ class ImageTransferPacketHandlerImpl(
                         }
                     }
                 }
+                }
+            } finally {
+                releaseIncomingFragmentPersistence(persistenceKey)
             }
         }
     }
@@ -723,6 +744,39 @@ class ImageTransferPacketHandlerImpl(
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
     }
+}
+
+/** Identity for one exact packet being persisted; timestamps are intentionally excluded. */
+internal data class IncomingFragmentPersistenceKey(
+    val address: String,
+    val senderNode: Long,
+    val imageId: Long,
+    val fragmentIndex: Int,
+    val fragmentCount: Int,
+    val encodedSize: Int,
+    val imageCrc32: Long,
+    val contactKey: String,
+    val fragmentData: okio.ByteString,
+)
+
+/** Atomically reserves an exact packet so duplicate arrivals do not create unbounded retry jobs. */
+internal fun claimIncomingFragmentPersistence(
+    pending: MutableStateFlow<Set<IncomingFragmentPersistenceKey>>,
+    key: IncomingFragmentPersistenceKey,
+): Boolean {
+    while (true) {
+        val current = pending.value
+        if (key in current) return false
+        if (pending.compareAndSet(current, current + key)) return true
+    }
+}
+
+/** Releases a packet reservation after persistence succeeds, fails terminally, or its session ends. */
+internal fun releaseIncomingFragmentPersistence(
+    pending: MutableStateFlow<Set<IncomingFragmentPersistenceKey>>,
+    key: IncomingFragmentPersistenceKey,
+) {
+    pending.update { it - key }
 }
 
 /** Adds one recovery timer identity without creating duplicates across radio reconnects. */
