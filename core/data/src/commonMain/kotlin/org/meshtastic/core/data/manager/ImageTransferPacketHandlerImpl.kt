@@ -491,6 +491,14 @@ class ImageTransferPacketHandlerImpl(
                         releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
                     }
                     throw cancelled
+                } catch (exception: Exception) {
+                    // A local failure before admission cannot have sent the request, so keep the round reusable.
+                    if (!dispatchStarted) {
+                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
+                    } else {
+                        Logger.w(exception) { "Image recovery request dispatch failed with ambiguous outcome" }
+                    }
+                    return@handledLaunch
                 }
                 val handle = paced.value
                 if (!paced.admitted || !paced.dispatched || handle == null) {
