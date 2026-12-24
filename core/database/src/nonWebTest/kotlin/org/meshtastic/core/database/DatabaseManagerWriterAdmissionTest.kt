@@ -271,6 +271,42 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
     }
 
     @Test
+    fun addressBoundWriteWaitsForMergeAndUsesCommittedDestination() = runTest(testDispatcher) {
+        val (canonicalDb, _) = setupTwoDatabases()
+        val mergeStarted = CompletableDeferred<Unit>()
+        val releaseMerge = CompletableDeferred<Unit>()
+        manager.beforeMerge = { _, _, _ ->
+            mergeStarted.complete(Unit)
+            releaseMerge.await()
+        }
+
+        val associateJob = launch {
+            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        }
+        mergeStarted.await()
+
+        var usedDatabase: MeshtasticDatabase? = null
+        val writeStarted = CompletableDeferred<Unit>()
+        val addressWrite = launch {
+            manager.withDbForAddress("addrB") { db ->
+                usedDatabase = db
+                writeStarted.complete(Unit)
+            }
+        }
+
+        assertFalse(writeStarted.isCompleted, "address-bound write must wait while the merge gate is armed")
+        releaseMerge.complete(Unit)
+        addressWrite.join()
+        associateJob.join()
+
+        assertEquals(canonicalDb, usedDatabase, "queued address-bound write must use the committed destination")
+        assertFalse(manager.debugWriterGateArmed())
+        val (writers, waiters) = manager.debugWriterCounts()
+        assertEquals(0, writers)
+        assertEquals(0, waiters)
+    }
+
+    @Test
     fun closedPoolFailureAfterSwitchDoesNotReplayCallback() =
         runTest(testDispatcher) { assertClosedPoolFailureIsNotReplayedAfterSwitch() }
 
