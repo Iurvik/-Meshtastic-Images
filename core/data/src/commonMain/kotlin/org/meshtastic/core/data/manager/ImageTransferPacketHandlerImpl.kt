@@ -182,7 +182,7 @@ class ImageTransferPacketHandlerImpl(
         while (true) {
             val current = scheduledIncomingRecoveries.value
             if (scheduleKey in current) return
-            if (scheduledIncomingRecoveries.compareAndSet(current, current + scheduleKey)) break
+            if (scheduledIncomingRecoveries.compareAndSet(current, addIncomingRecoverySchedule(current, scheduleKey))) break
         }
         scope.handledLaunch {
             try {
@@ -544,7 +544,7 @@ class ImageTransferPacketHandlerImpl(
         }
     }
 
-    private data class IncomingRecoveryScheduleKey(
+    internal data class IncomingRecoveryScheduleKey(
         val address: String,
         val senderNode: Long,
         val imageId: Long,
@@ -590,6 +590,12 @@ class ImageTransferPacketHandlerImpl(
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
     }
 }
+
+/** Adds one recovery timer identity without creating duplicates across radio reconnects. */
+internal fun addIncomingRecoverySchedule(
+    scheduled: Set<ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey>,
+    key: ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey,
+): Set<ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey> = scheduled + key
 
 /** Retries transient Room/database-switch failures without swallowing cancellation or protocol conflicts. */
 internal suspend fun <T> retryIncomingImagePersistence(
