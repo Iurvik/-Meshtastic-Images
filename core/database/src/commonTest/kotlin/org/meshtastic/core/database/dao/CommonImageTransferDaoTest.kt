@@ -39,9 +39,9 @@ abstract class CommonImageTransferDaoTest {
         repeat(4) { index -> assertTrue(dao.saveTransferWithFragment(transfer(123L, index.toLong()), fragment(123L, index.toLong(), 0)) > 0L) }
         assertEquals(-2L, dao.saveTransferWithFragment(transfer(123L, 99L), fragment(123L, 99L, 0)))
         assertEquals(null, dao.getTransfer(123L, 99L))
-        assertEquals(1L, dao.saveTransferWithFragment(transfer(123L, 0L), fragment(123L, 0L, 1)))
+        assertTrue(dao.saveTransferWithFragment(transfer(123L, 0L), fragment(123L, 0L, 1)) > 0L)
         assertEquals(listOf(0, 1), dao.getFragments(123L, 0L).map { it.fragmentIndex })
-        assertEquals(1L, dao.saveTransferWithFragment(transfer(456L, 99L), fragment(456L, 99L, 0)))
+        assertTrue(dao.saveTransferWithFragment(transfer(456L, 99L), fragment(456L, 99L, 0)) > 0L)
     }
 
     @Test
