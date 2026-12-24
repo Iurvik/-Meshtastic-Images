@@ -62,6 +62,18 @@ class ImageTransferSenderReliabilityTest {
     }
 
     @Test
+    fun cancellationDuringDispatchPersistsAmbiguousOutcomeBeforePropagating() = runTest {
+        var persisted = false
+        assertFailsWith<CancellationException> {
+            awaitImageDispatchOrPersistOnCancellation(
+                awaitDispatch = { throw CancellationException("radio session stopped") },
+                persistAmbiguous = { persisted = true },
+            )
+        }
+        assertEquals(true, persisted)
+    }
+
+    @Test
     fun persistenceRetriesTransientFailuresUntilSaved() = runTest {
         var attempts = 0
         val result = retryImageTransferPersistence(retryDelayMillis = 10) {
