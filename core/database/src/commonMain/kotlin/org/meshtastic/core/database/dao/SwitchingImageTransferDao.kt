@@ -36,6 +36,12 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
         dbManager.withDb { it.imageTransferDao().updateTransfer(transfer) }
     }
 
+    override suspend fun countIncompleteIncomingTransfers(state: String): Int =
+        dbManager.withReadDb { it.imageTransferDao().countIncompleteIncomingTransfers(state) }
+
+    override suspend fun countIncompleteIncomingTransfersForSender(senderNode: Long, state: String): Int =
+        dbManager.withReadDb { it.imageTransferDao().countIncompleteIncomingTransfersForSender(senderNode, state) }
+
     override suspend fun getTransfer(senderNode: Long, imageId: Long): ImageTransferEntity? =
         dbManager.withReadDb { it.imageTransferDao().getTransfer(senderNode, imageId) }
 
