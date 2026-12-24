@@ -391,7 +391,7 @@ class ImageTransferPacketHandlerImpl(
                     }
                     stableTransfer = candidate
                 }
-                val current = stableTransfer
+                val current = stableTransfer ?: return@handledLaunch
                 val currentFragments = retryIncomingImagePersistence {
                     databaseProvider.withDbForAddress(address) { db ->
                         db.imageTransferDao().getFragments(senderNode, imageId)
