@@ -10,6 +10,7 @@ package org.meshtastic.core.database.dao
 
 import kotlinx.coroutines.flow.Flow
 import org.meshtastic.core.database.DatabaseProvider
+import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 
@@ -232,4 +233,23 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
         fragment: ImageTransferFragmentEntity,
     ): Long =
         dbManager.withDb { it.imageTransferDao().saveTransferWithFragment(transfer, fragment) } ?: -1L
+
+    override suspend fun insertCompletedImageIgnore(image: ImageMessageEntity): Long =
+        dbManager.withDb { it.imageTransferDao().insertCompletedImageIgnore(image) } ?: -1L
+
+    override suspend fun getCompletedImage(imageId: Int, fromNum: Int): ImageMessageEntity? =
+        dbManager.withReadDb { it.imageTransferDao().getCompletedImage(imageId, fromNum) }
+
+    override suspend fun markIncomingTransferComplete(
+        senderNode: Long,
+        imageId: Long,
+        updatedAt: Long,
+        inProgressState: String,
+        completeState: String,
+    ): Int = dbManager.withDb {
+        it.imageTransferDao().markIncomingTransferComplete(
+            senderNode, imageId, updatedAt, inProgressState, completeState,
+        )
+    } ?: 0
+
 }
