@@ -21,7 +21,7 @@ internal fun localNodeNumForImageSessionIdentity(
     session: RadioSessionContext,
     identity: ConnectionIdentity?,
 ): Int? = identity
-    ?.takeIf { it.matchesImageTransferSession(session.address, session.generation) }
+    ?.takeIf { it.address == session.address && it.sessionGeneration == session.generation }
     ?.nodeNum
 
 class ImageTransferIncomingPersistenceTest {

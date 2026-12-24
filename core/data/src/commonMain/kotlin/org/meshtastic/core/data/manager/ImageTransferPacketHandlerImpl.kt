@@ -70,7 +70,7 @@ class ImageTransferPacketHandlerImpl(
             }.collect { (session, identity) ->
                 if (session != null &&
                     radioInterfaceService.isSessionActive(session) &&
-                    identity.matchesImageTransferSession(session.address, session.generation)
+                    identity?.address == session.address && identity.sessionGeneration == session.generation
                 ) {
                     val incomplete = retryIncomingImagePersistence {
                         databaseProvider.withDbForAddress(session.address) { db ->
