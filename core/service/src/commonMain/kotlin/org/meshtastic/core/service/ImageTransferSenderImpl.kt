@@ -52,6 +52,20 @@ internal fun prioritizeImageTransfersForScheduling(
         .thenBy { it.imageId },
 )
 
+/** Treats dispatch cancellation as ambiguous and durably records it before propagating cancellation. */
+internal suspend fun awaitImageDispatchOrPersistOnCancellation(
+    awaitDispatch: suspend () -> Boolean,
+    persistAmbiguous: suspend () -> Unit,
+): Boolean = try {
+    awaitDispatch()
+} catch (cancelled: CancellationException) {
+    persistAmbiguous()
+    throw cancelled
+} catch (error: Exception) {
+    Logger.w(error) { "Image fragment dispatch outcome is ambiguous" }
+    true
+}
+
 /**
  * Drains persisted outgoing image fragments through the SDK's paced transport.
  *
@@ -198,15 +212,19 @@ class ImageTransferSenderImpl(
                     )
                 }
 
-                // An exception from awaitDispatch is ambiguous: the packet may already have left the
-                // host queue. Conservatively treat it as dispatched to preserve global packet spacing.
-                val confirmed = try {
-                    handle.awaitDispatch()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Logger.w(error) { "Image fragment dispatch outcome is ambiguous" }
-                    true
+                // Cancellation while awaiting dispatch is also ambiguous: persist before the
+                // radio-session worker exits so a replacement session cannot blindly resend it.
+                val confirmed = awaitImageDispatchOrPersistOnCancellation(
+                    awaitDispatch = { handle.awaitDispatch() },
+                    persistAmbiguous = {
+                        val dispatchedAt = nowMillis
+                        persistenceQueue.enqueue {
+                            persistDispatch(session.address, transfer, fragment, dispatchedAt)
+                        }
+                    },
+                )
+                if (confirmed) {
+                    // Normal confirmed/ambiguous-exception path is persisted below, after leaving the pacer.
                 }
                 ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = confirmed)
             }
