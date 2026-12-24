@@ -385,6 +385,86 @@ class DatabaseMergerTest {
     }
 
     @Test
+    fun mergeNeverReopensCompletedImageTransfers() = runTest {
+        // A newer in-progress snapshot from a secondary transport must not reopen a completed transfer.
+        dest.imageTransferDao().insertTransfer(
+            ImageTransferEntity(
+                senderNode = 30L,
+                imageId = 100L,
+                fragmentCount = 1,
+                encodedSize = 2,
+                imageCrc32 = 123L,
+                isOutgoing = true,
+                contactKey = "0!node",
+                createdAt = 1,
+                updatedAt = 10,
+                lastFragmentAt = 10,
+                state = ImageTransferEntity.STATE_COMPLETE,
+            ),
+        )
+        source.imageTransferDao().insertTransfer(
+            ImageTransferEntity(
+                senderNode = 30L,
+                imageId = 100L,
+                fragmentCount = 1,
+                encodedSize = 2,
+                imageCrc32 = 123L,
+                isOutgoing = true,
+                contactKey = "0!node",
+                createdAt = 1,
+                updatedAt = 30,
+                lastFragmentAt = 30,
+                state = ImageTransferEntity.STATE_IN_PROGRESS,
+            ),
+        )
+
+        // The reverse ordering must also preserve completion.
+        dest.imageTransferDao().insertTransfer(
+            ImageTransferEntity(
+                senderNode = 30L,
+                imageId = 101L,
+                fragmentCount = 1,
+                encodedSize = 2,
+                imageCrc32 = 456L,
+                isOutgoing = true,
+                contactKey = "0!node",
+                createdAt = 1,
+                updatedAt = 30,
+                lastFragmentAt = 30,
+                state = ImageTransferEntity.STATE_IN_PROGRESS,
+            ),
+        )
+        source.imageTransferDao().insertTransfer(
+            ImageTransferEntity(
+                senderNode = 30L,
+                imageId = 101L,
+                fragmentCount = 1,
+                encodedSize = 2,
+                imageCrc32 = 456L,
+                isOutgoing = true,
+                contactKey = "0!node",
+                createdAt = 1,
+                updatedAt = 10,
+                lastFragmentAt = 10,
+                state = ImageTransferEntity.STATE_COMPLETE,
+            ),
+        )
+
+        DatabaseMerger.merge(source, dest, sourceName)
+
+        assertEquals(
+            ImageTransferEntity.STATE_COMPLETE,
+            dest.imageTransferDao().getTransfer(30L, 100L)?.state,
+            "newer in-progress snapshot cannot reopen a completed transfer",
+        )
+        assertEquals(
+            ImageTransferEntity.STATE_COMPLETE,
+            dest.imageTransferDao().getTransfer(30L, 101L)?.state,
+            "older completed snapshot still wins over in-progress",
+        )
+    }
+
+    @Test
     fun mergeMarksConflictingImageTransferWithoutReplacingFragmentBytes() = runTest {
         dest.imageTransferDao().saveTransferWithFragment(
             ImageTransferEntity(
