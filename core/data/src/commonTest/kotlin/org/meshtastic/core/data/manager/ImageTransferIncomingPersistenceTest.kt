@@ -98,12 +98,12 @@ class ImageTransferIncomingPersistenceTest {
             encodedSize = 100,
             imageCrc32 = 123L,
             contactKey = "contact",
-            fragmentData = okio.ByteString.encodeUtf8("fragment"),
+            fragmentData = "fragment".encodeToByteArray().toList(),
         )
 
         assertEquals(true, claimIncomingFragmentPersistence(pending, key))
         assertEquals(false, claimIncomingFragmentPersistence(pending, key))
-        val conflicting = key.copy(fragmentData = okio.ByteString.encodeUtf8("different"))
+        val conflicting = key.copy(fragmentData = "different".encodeToByteArray().toList())
         assertEquals(true, claimIncomingFragmentPersistence(pending, conflicting))
 
         releaseIncomingFragmentPersistence(pending, key)

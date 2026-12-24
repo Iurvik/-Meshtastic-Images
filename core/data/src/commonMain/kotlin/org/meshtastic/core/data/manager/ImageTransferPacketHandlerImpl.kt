@@ -172,7 +172,7 @@ class ImageTransferPacketHandlerImpl(
             senderNode = senderNode,
             imageId = fragment.imageId,
             fragmentIndex = fragment.fragmentIndex,
-            fragmentData = fragment.fragmentData,
+            fragmentData = fragment.fragmentData.toList(),
             status = ImageTransferFragmentEntity.STATUS_RECEIVED,
             updatedAt = timestamp,
         )
@@ -190,7 +190,7 @@ class ImageTransferPacketHandlerImpl(
             contactKey = contactKey,
             fragmentData = fragment.fragmentData,
         )
-        if (!claimIncomingFragmentPersistence(persistenceKey)) return
+        if (!claimIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)) return
 
         // Keep the validated packet in this service-scoped job until Room accepts it. Each bounded
         // retry batch releases the mutex before backing off, so one unavailable database cannot
@@ -251,7 +251,7 @@ class ImageTransferPacketHandlerImpl(
                 }
                 }
             } finally {
-                releaseIncomingFragmentPersistence(persistenceKey)
+                releaseIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)
             }
         }
     }
@@ -756,7 +756,7 @@ internal data class IncomingFragmentPersistenceKey(
     val encodedSize: Int,
     val imageCrc32: Long,
     val contactKey: String,
-    val fragmentData: okio.ByteString,
+    val fragmentData: List<Byte>,
 )
 
 /** Atomically reserves an exact packet so duplicate arrivals do not create unbounded retry jobs. */
