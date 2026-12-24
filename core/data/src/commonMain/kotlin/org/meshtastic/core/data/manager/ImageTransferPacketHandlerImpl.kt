@@ -437,69 +437,70 @@ class ImageTransferPacketHandlerImpl(
                 }
                 if (claimed == 0) return@handledLaunch
 
-                val requestPayload = ImageTransferProtocol.encodeRecoveryRequest(
-                    ImageTransferProtocol.RecoveryRequest(
-                        imageId = imageId,
-                        targetSenderNode = senderNode,
-                        imageCrc32 = current.imageCrc32,
-                        fragmentCount = current.fragmentCount,
-                        round = round,
-                        missingMask = missingMask,
-                    ),
-                )
-                val data = Data.Builder().also {
-                    it.portnum = PortNum.PRIVATE_APP
-                    it.payload = requestPayload.toByteString()
-                }.build()
-                val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
-                    ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
-                val packet = MeshPacket.Builder().also {
-                    it.from = nodeNum
-                    it.to = NodeAddress.NODENUM_BROADCAST
-                    it.channel = channel
-                    it.id = client.nextPacketId().raw
-                    it.want_ack = false
-                    it.hop_limit = hopLimit
-                    it.decoded = data
-                }.build()
                 var dispatchStarted = false
                 val paced = try {
-                    imageTransferPacketPacer.withPacedDispatch {
-                        val handle = radioInterfaceService.sendPaced(session, packet)
-                            ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
-                                value = null, admitted = false, dispatched = false,
-                            )
-                        if (!handle.awaitAdmission()) {
-                            return@withPacedDispatch ImageTransferPacedDispatch(
-                                value = handle, admitted = false, dispatched = false,
-                            )
+                    val requestPayload = ImageTransferProtocol.encodeRecoveryRequest(
+                        ImageTransferProtocol.RecoveryRequest(
+                            imageId = imageId,
+                            targetSenderNode = senderNode,
+                            imageCrc32 = current.imageCrc32,
+                            fragmentCount = current.fragmentCount,
+                            round = round,
+                            missingMask = missingMask,
+                        ),
+                    )
+                    val data = Data.Builder().also {
+                        it.portnum = PortNum.PRIVATE_APP
+                        it.payload = requestPayload.toByteString()
+                    }.build()
+                    val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                        ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+                    val packet = MeshPacket.Builder().also {
+                        it.from = nodeNum
+                        it.to = NodeAddress.NODENUM_BROADCAST
+                        it.channel = channel
+                        it.id = client.nextPacketId().raw
+                        it.want_ack = false
+                        it.hop_limit = hopLimit
+                        it.decoded = data
+                    }.build()
+                    val paced = try {
+                        imageTransferPacketPacer.withPacedDispatch {
+                            val handle = radioInterfaceService.sendPaced(session, packet)
+                                ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                                    value = null, admitted = false, dispatched = false,
+                                )
+                            if (!handle.awaitAdmission()) {
+                                return@withPacedDispatch ImageTransferPacedDispatch(
+                                    value = handle, admitted = false, dispatched = false,
+                                )
+                            }
+                            dispatchStarted = true
+                            val dispatched = try {
+                                handle.awaitDispatch()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (exception: Exception) {
+                                Logger.w(exception) { "Image recovery request dispatch outcome is ambiguous" }
+                                true
+                            }
+                            ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
                         }
-                        dispatchStarted = true
-                        val dispatched = try {
-                            handle.awaitDispatch()
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (exception: Exception) {
-                            Logger.w(exception) { "Image recovery request dispatch outcome is ambiguous" }
-                            true
+                    } catch (cancelled: CancellationException) {
+                        // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
+                        if (!dispatchStarted) {
+                            releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
                         }
-                        ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+                        throw cancelled
+                    } catch (exception: Exception) {
+                        // A local failure before admission cannot have sent the request, so keep the round reusable.
+                        if (!dispatchStarted) {
+                            releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
+                        } else {
+                            Logger.w(exception) { "Image recovery request dispatch failed with ambiguous outcome" }
+                        }
+                        return@handledLaunch
                     }
-                } catch (cancelled: CancellationException) {
-                    // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
-                    if (!dispatchStarted) {
-                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
-                    }
-                    throw cancelled
-                } catch (exception: Exception) {
-                    // A local failure before admission cannot have sent the request, so keep the round reusable.
-                    if (!dispatchStarted) {
-                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
-                    } else {
-                        Logger.w(exception) { "Image recovery request dispatch failed with ambiguous outcome" }
-                    }
-                    return@handledLaunch
-                }
                 val handle = paced.value
                 if (!paced.admitted || !paced.dispatched || handle == null) {
                     releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
