@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import okio.ByteString.Companion.toByteString
 import org.meshtastic.core.common.di.ServiceScope
@@ -32,6 +33,7 @@ import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.NodeAddress
+import org.meshtastic.core.repository.ConnectionIdentity
 import org.meshtastic.core.repository.ImageTransferPacketHandler
 import org.meshtastic.core.repository.ImageTransferPacketPacer
 import org.meshtastic.core.repository.ImageTransferPacedDispatch
@@ -60,6 +62,30 @@ class ImageTransferPacketHandlerImpl(
     private val scheduledIncomingRecoveries = MutableStateFlow<Set<IncomingRecoveryScheduleKey>>(emptySet())
 
     init {
+        // A radio session may become active before its MyNodeInfo handshake. Retry assembly when
+        // the matching session identity arrives, without ever using a cached node number.
+        scope.handledLaunch {
+            combine(radioInterfaceService.activeSession, nodeManager.connectionIdentity) { session, identity ->
+                session to identity
+            }.collect { (session, identity) ->
+                if (session != null &&
+                    radioInterfaceService.isSessionActive(session) &&
+                    identity.matchesImageTransferSession(session.address, session.generation)
+                ) {
+                    val incomplete = retryIncomingImagePersistence {
+                        databaseProvider.withDbForAddress(session.address) { db ->
+                            db.imageTransferDao()
+                                .getTransfersByState(ImageTransferEntity.STATE_IN_PROGRESS)
+                                .filterNot { it.isOutgoing }
+                        } ?: throw IllegalStateException("No active database while completing incoming images")
+                    }
+                    incomplete.forEach { transfer ->
+                        tryCompleteIncomingTransfer(session.address, transfer.senderNode, transfer.imageId)
+                    }
+                }
+            }
+        }
+
         // Incomplete incoming transfers survive process death in Room. Re-arm their recovery timers
         // whenever a radio session becomes available so a restart cannot strand a partial image.
         scope.handledLaunch {
@@ -213,7 +239,7 @@ class ImageTransferPacketHandlerImpl(
                 encodedSize = transfer.encodedSize,
                 expectedCrc32 = transfer.imageCrc32,
             )
-            val localNode = nodeManager.myNodeNum.value ?: return false
+            val localNode = localNodeNumForImageSession(address) ?: return false
             val image = ImageMessageEntity(
                 imageId = transfer.imageId.toInt(),
                 contactKey = transfer.contactKey,
@@ -251,6 +277,13 @@ class ImageTransferPacketHandlerImpl(
             Logger.w(exception) { "Rejecting invalid assembled image sender=$senderNode imageId=$imageId" }
             false
         }
+    }
+
+    /** Returns a local node number only when it belongs to the currently active radio handshake. */
+    private fun localNodeNumForImageSession(address: String): Int? {
+        val session = radioInterfaceService.activeSession.value ?: return null
+        if (session.address != address || !radioInterfaceService.isSessionActive(session)) return null
+        return localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value)
     }
 
     /** Waits for a quiet incomplete transfer, then broadcasts a bounded recovery request. */
@@ -317,7 +350,7 @@ class ImageTransferPacketHandlerImpl(
                     ?: return@handledLaunch
                 if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
                 val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
-                val nodeNum = nodeManager.myNodeNum.value ?: return@handledLaunch
+                val nodeNum = localNodeNumForImageSession(address) ?: return@handledLaunch
                 val channel = try {
                     ContactKey(current.contactKey).channel
                 } catch (exception: IllegalArgumentException) {
@@ -420,12 +453,11 @@ class ImageTransferPacketHandlerImpl(
         // requested mask so peers can suppress duplicate requests or ask only for uncovered bits.
         observeRecoveryRequest(request, address)
 
-        val nodeNum = nodeManager.myNodeNum.value ?: return
-        val senderNode = nodeNum.toLong() and UINT32_MAX
-        if (request.targetSenderNode != senderNode) return
-
         val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address } ?: return
         if (!radioInterfaceService.isSessionActive(session)) return
+        val nodeNum = localNodeNumForImageSession(address) ?: return
+        val senderNode = nodeNum.toLong() and UINT32_MAX
+        if (request.targetSenderNode != senderNode) return
         val transfer = retryIncomingImagePersistence {
             databaseProvider.withDbForAddress(address) { db ->
                 db.imageTransferDao().getTransfer(senderNode, request.imageId)

@@ -9,12 +9,51 @@
 package org.meshtastic.core.data.manager
 
 import kotlinx.coroutines.CancellationException
+import org.meshtastic.core.repository.ConnectionIdentity
+import org.meshtastic.core.repository.RadioSessionContext
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
+/** Pure guard shared by the receive path and regression tests. */
+internal fun localNodeNumForImageSessionIdentity(
+    session: RadioSessionContext,
+    identity: ConnectionIdentity?,
+): Int? = identity
+    ?.takeIf { it.matchesImageTransferSession(session.address, session.generation) }
+    ?.nodeNum
+
 class ImageTransferIncomingPersistenceTest {
+    @Test
+    fun localIdentityIsAcceptedOnlyForTheExactActiveSession() {
+        val session = RadioSessionContext(generation = 7L, address = "radio-A")
+        val identity = ConnectionIdentity(
+            sessionGeneration = 7L,
+            address = "radio-A",
+            nodeNum = 0x12345678,
+            deviceId = null,
+        )
+
+        assertEquals(0x12345678, localNodeNumForImageSessionIdentity(session, identity))
+        assertEquals(null, localNodeNumForImageSessionIdentity(session, identity.copy(address = "radio-B")))
+        assertEquals(null, localNodeNumForImageSessionIdentity(session, identity.copy(sessionGeneration = 6L)))
+        assertEquals(null, localNodeNumForImageSessionIdentity(session, null))
+    }
+
+    @Test
+    fun identityFromPreviousRadioCannotBeUsedAfterDeviceSwitch() {
+        val newSession = RadioSessionContext(generation = 12L, address = "radio-B")
+        val staleIdentity = ConnectionIdentity(
+            sessionGeneration = 11L,
+            address = "radio-A",
+            nodeNum = 101,
+            deviceId = null,
+        )
+
+        assertEquals(null, localNodeNumForImageSessionIdentity(newSession, staleIdentity))
+    }
+
     @Test
     fun transientDatabaseFailureIsRetriedUntilWriteSucceeds() = runTest {
         var attempts = 0
