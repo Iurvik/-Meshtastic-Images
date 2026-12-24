@@ -346,10 +346,11 @@ class ImageTransferPacketHandlerImpl(
             if (scheduledIncomingRecoveries.compareAndSet(current, addIncomingRecoverySchedule(current, scheduleKey))) break
         }
         scope.handledLaunch {
+            // Keep this outside try so finally can compare against the last quiet-period observation.
+            var quietObservedAt = observedAt
             try {
                 // One worker per transfer. If another fragment arrives during either wait,
                 // restart the quiet period instead of creating another timer coroutine.
-                var quietObservedAt = observedAt
                 var stableTransfer: ImageTransferEntity? = null
                 while (stableTransfer == null) {
                     delay(RECOVERY_QUIET_PERIOD_MILLIS)
@@ -502,7 +503,7 @@ class ImageTransferPacketHandlerImpl(
                 }
                 val handle = paced.value
                 if (!paced.admitted || !paced.dispatched || handle == null) {
-                    releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
+                    releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask, current.lastFragmentAt)
                     return@handledLaunch
                 }
                 try {
