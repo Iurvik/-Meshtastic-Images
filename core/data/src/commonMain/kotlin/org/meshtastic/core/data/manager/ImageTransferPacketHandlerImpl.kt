@@ -56,6 +56,7 @@ class ImageTransferPacketHandlerImpl(
     /** Recovery requests heard from peers, keyed by the exact transfer and recovery round. */
     private val observedRecoveryRequests = MutableStateFlow<Map<RecoveryObservationKey, RecoveryObservation>>(emptyMap())
     private val incomingPersistenceMutex = Mutex()
+    private val scheduledIncomingRecoveries = MutableStateFlow<Set<IncomingRecoveryScheduleKey>>(emptySet())
 
     init {
         // Incomplete incoming transfers survive process death in Room. Re-arm their recovery timers
@@ -177,7 +178,14 @@ class ImageTransferPacketHandlerImpl(
 
     /** Waits for a quiet incomplete transfer, then broadcasts a bounded recovery request. */
     private fun scheduleIncomingRecovery(senderNode: Long, imageId: Long, observedAt: Long, address: String) {
+        val scheduleKey = IncomingRecoveryScheduleKey(address, senderNode, imageId, observedAt)
+        while (true) {
+            val current = scheduledIncomingRecoveries.value
+            if (scheduleKey in current) return
+            if (scheduledIncomingRecoveries.compareAndSet(current, current + scheduleKey)) break
+        }
         scope.handledLaunch {
+            try {
             delay(RECOVERY_QUIET_PERIOD_MILLIS)
             val initial = retryIncomingImagePersistence {
                 databaseProvider.withDbForAddress(address) { db ->
@@ -316,6 +324,9 @@ class ImageTransferPacketHandlerImpl(
                 throw cancelled
             } catch (exception: Exception) {
                 Logger.w(exception) { "Image recovery request queue receipt unavailable for imageId=$imageId" }
+            }
+            } finally {
+                scheduledIncomingRecoveries.update { it - scheduleKey }
             }
         }
     }
@@ -532,6 +543,13 @@ class ImageTransferPacketHandlerImpl(
             ))
         }
     }
+
+    private data class IncomingRecoveryScheduleKey(
+        val address: String,
+        val senderNode: Long,
+        val imageId: Long,
+        val observedAt: Long,
+    )
 
     private data class RecoveryObservationKey(
         val address: String,
