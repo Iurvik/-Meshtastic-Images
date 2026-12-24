@@ -195,11 +195,10 @@ class ImageTransferPacketHandlerImpl(
         // Keep the validated packet in this service-scoped job until Room accepts it. Each bounded
         // retry batch releases the mutex before backing off, so one unavailable database cannot
         // permanently block other incoming transfers.
-        scope.handledLaunch {
-            try {
-                retryIncomingImagePersistenceWhileActive(
-                    isActive = { radioInterfaceService.isSessionActive(session) },
-                ) {
+        try {
+            retryIncomingImagePersistenceWhileActive(
+                isActive = { radioInterfaceService.isSessionActive(session) },
+            ) {
                 incomingPersistenceMutex.withLock {
                     var terminalConflict = false
                     try {
@@ -249,10 +248,8 @@ class ImageTransferPacketHandlerImpl(
                         }
                     }
                 }
-                }
-            } finally {
-                releaseIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)
-            }
+        } finally {
+            releaseIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)
         }
     }
 
