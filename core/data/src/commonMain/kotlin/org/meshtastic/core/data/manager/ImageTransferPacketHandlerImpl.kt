@@ -494,7 +494,7 @@ class ImageTransferPacketHandlerImpl(
                 } catch (exception: Exception) {
                     // Preparation/admission failures are definite non-sends; after dispatch starts the outcome is ambiguous.
                     if (!dispatchStarted) {
-                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
+                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask, current.lastFragmentAt)
                     } else {
                         Logger.w(exception) { "Image recovery request dispatch failed with ambiguous outcome" }
                     }

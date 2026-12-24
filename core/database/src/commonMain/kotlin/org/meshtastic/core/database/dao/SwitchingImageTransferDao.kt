@@ -209,12 +209,13 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
         round: Int,
         requestedMask: Int,
         previousRound: Int,
+        expectedLastFragmentAt: Long,
         updatedAt: Long,
         inProgressState: String,
     ): Int =
         dbManager.withDb {
             it.imageTransferDao().releaseIncomingRecoveryRound(
-                senderNode, imageId, round, requestedMask, previousRound, updatedAt, inProgressState,
+                senderNode, imageId, round, requestedMask, previousRound, expectedLastFragmentAt, updatedAt, inProgressState,
             )
         } ?: 0
 
