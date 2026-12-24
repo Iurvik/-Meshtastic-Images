@@ -29,6 +29,50 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun partialIncomingTransferRemainsRecoverableAfterReconnect() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 4,
+            encodedSize = 12,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 200L,
+            lastFragmentAt = 200L,
+        )
+
+        // Two fragments were committed before the receive handler timed out.
+        listOf(0, 2).forEach { index ->
+            dao.saveTransferWithFragment(
+                transfer.copy(updatedAt = 200L + index, lastFragmentAt = 200L + index),
+                ImageTransferFragmentEntity(
+                    senderNode = 123L,
+                    imageId = 456L,
+                    fragmentIndex = index,
+                    fragmentData = byteArrayOf(index.toByte(), 1, 2),
+                    status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                    updatedAt = 200L + index,
+                ),
+            )
+        }
+
+        // A new radio session re-reads Room rather than relying on the old handler's memory.
+        val resumed = dao.getTransfersByState(ImageTransferEntity.STATE_IN_PROGRESS)
+            .single { !it.isOutgoing && it.senderNode == 123L && it.imageId == 456L }
+        val durableIndices = dao.getFragments(resumed.senderNode, resumed.imageId).map { it.fragmentIndex }
+
+        assertEquals(listOf(0, 2), durableIndices)
+        assertEquals(0b1010, imageMissingFragmentMask(resumed.fragmentCount, durableIndices))
+        assertEquals(2, resumed.recoveryRound, "the transfer remains eligible for bounded recovery")
+        assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, resumed.state)
+    }
+
+    @Test
     fun deletingExpiredTransfersUsesStrictCutoffAndCascadesFragments() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
