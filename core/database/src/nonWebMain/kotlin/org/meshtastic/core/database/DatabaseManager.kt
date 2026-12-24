@@ -1733,37 +1733,37 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
 
     private suspend fun beginWriteForAddress(address: String): AdmittedDatabase {
         while (true) {
-            // Resolve under the manager mutex. Association uses the same mutex, so the returned route is a stable
-            // pre-merge or post-merge snapshot; writer admission below decides which side of an in-progress merge wins.
-            val (dbName, database) = mutex.withLock {
+            var admitted: AdmittedDatabase? = null
+            // Keep the manager mutex through writer admission. Association acquires these locks in the same order
+            // (manager mutex, then writer tracker), so it cannot commit a route change in the gap between resolving
+            // the address and registering this writer against the resolved pool.
+            val gate = mutex.withLock {
                 checkOpen()
                 cleanupPersistedRetirementsAtStartup()
-                val resolvedName = resolveDbName(address, canReclaimRecoveredSource = !hasOpenedDeviceDatabase)
-                val resolvedDatabase = openVerifiedDatabase(resolvedName)
-                if (resolvedName != DatabaseConstants.DEFAULT_DB_NAME) hasOpenedDeviceDatabase = true
-                markLastUsed(resolvedName)
-                resolvedName to resolvedDatabase
-            }
+                val dbName = resolveDbName(address, canReclaimRecoveredSource = !hasOpenedDeviceDatabase)
+                val database = openVerifiedDatabase(dbName)
+                if (dbName != DatabaseConstants.DEFAULT_DB_NAME) hasOpenedDeviceDatabase = true
+                markLastUsed(dbName)
 
-            var admitted: AdmittedDatabase? = null
-            val gate = writerTrackerMutex.withLock {
-                checkOpen()
-                val pendingGate = writerGate
-                if (pendingGate == null) {
-                    if (isQuarantinedLocked(database)) {
-                        throw DatabaseOperationTimeoutException(
-                            "database pool is wedged and its replacement budget is spent; refusing to start " +
-                                "another operation that cannot finish",
+                writerTrackerMutex.withLock {
+                    checkOpen()
+                    val pendingGate = writerGate
+                    if (pendingGate == null) {
+                        if (isQuarantinedLocked(database)) {
+                            throw DatabaseOperationTimeoutException(
+                                "database pool is wedged and its replacement budget is spent; refusing to start " +
+                                    "another operation that cannot finish",
+                            )
+                        }
+                        activeWriters[database] = (activeWriters[database] ?: 0) + 1
+                        admitted = AdmittedDatabase(
+                            database = database,
+                            name = dbName,
+                            lane = poolLanes.getOrPut(database) { createPoolLane() },
                         )
                     }
-                    activeWriters[database] = (activeWriters[database] ?: 0) + 1
-                    admitted = AdmittedDatabase(
-                        database = database,
-                        name = dbName,
-                        lane = poolLanes.getOrPut(database) { createPoolLane() },
-                    )
+                    pendingGate
                 }
-                pendingGate
             }
             admitted?.let { return it }
             val pendingGate = checkNotNull(gate) { "Writer admission produced neither a database nor a gate" }
@@ -1774,7 +1774,7 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
             checkNotNull(released) {
                 "Timed out waiting ${WRITER_GATE_TIMEOUT_MS}ms for database writer admission gate"
             }
-            // Re-resolve address: the gate may have committed a source-to-destination merge.
+            // Re-resolve address after the gate: it may have committed a source-to-destination merge.
         }
     }
 
