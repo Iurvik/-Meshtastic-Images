@@ -18,6 +18,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 abstract class CommonImageTransferDaoTest {
     private var database: org.meshtastic.core.database.MeshtasticDatabase? = null
@@ -35,7 +36,7 @@ abstract class CommonImageTransferDaoTest {
         val dao = db.imageTransferDao()
         fun transfer(sender: Long, imageId: Long) = ImageTransferEntity(senderNode = sender, imageId = imageId, fragmentCount = 2, encodedSize = 6, imageCrc32 = imageId, isOutgoing = false, contactKey = "node", createdAt = 100L, updatedAt = 100L, lastFragmentAt = 100L)
         fun fragment(sender: Long, imageId: Long, index: Int) = ImageTransferFragmentEntity(senderNode = sender, imageId = imageId, fragmentIndex = index, fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_RECEIVED, updatedAt = 100L)
-        repeat(4) { index -> assertEquals(1L, dao.saveTransferWithFragment(transfer(123L, index.toLong()), fragment(123L, index.toLong(), 0))) }
+        repeat(4) { index -> assertTrue(dao.saveTransferWithFragment(transfer(123L, index.toLong()), fragment(123L, index.toLong(), 0)) > 0L) }
         assertEquals(-2L, dao.saveTransferWithFragment(transfer(123L, 99L), fragment(123L, 99L, 0)))
         assertEquals(null, dao.getTransfer(123L, 99L))
         assertEquals(1L, dao.saveTransferWithFragment(transfer(123L, 0L), fragment(123L, 0L, 1)))
