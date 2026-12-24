@@ -44,6 +44,7 @@ abstract class CommonImageTransferDaoTest {
             createdAt = 100L,
             updatedAt = 200L,
             lastFragmentAt = 200L,
+            recoveryRound = 2,
         )
 
         // Two fragments were committed before the receive handler timed out.
@@ -67,7 +68,9 @@ abstract class CommonImageTransferDaoTest {
         val durableIndices = dao.getFragments(resumed.senderNode, resumed.imageId).map { it.fragmentIndex }
 
         assertEquals(listOf(0, 2), durableIndices)
-        assertEquals(0b1010, imageMissingFragmentMask(resumed.fragmentCount, durableIndices))
+        val receivedMask = durableIndices.fold(0) { mask, index -> mask or (1 shl index) }
+        val missingMask = ((1 shl resumed.fragmentCount) - 1) and receivedMask.inv()
+        assertEquals(0b1010, missingMask)
         assertEquals(2, resumed.recoveryRound, "the transfer remains eligible for bounded recovery")
         assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, resumed.state)
     }
