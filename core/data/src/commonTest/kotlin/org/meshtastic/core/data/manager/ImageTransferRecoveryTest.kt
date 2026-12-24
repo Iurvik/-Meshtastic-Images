@@ -65,4 +65,34 @@ class ImageTransferRecoveryTest {
             remainingRecoveryMask(localMissingMask = 1, observedMask = 0b1000, fragmentCount = 3)
         }
     }
+    @Test
+    fun reconnectDoesNotScheduleTheSameIncompleteTransferTwice() {
+        val key = ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey(
+            address = "radio-A",
+            senderNode = 123L,
+            imageId = 456L,
+            observedAt = 1_000L,
+        )
+        val once = addIncomingRecoverySchedule(emptySet(), key)
+        val twice = addIncomingRecoverySchedule(once, key)
+
+        assertEquals(setOf(key), once)
+        assertEquals(once, twice)
+    }
+
+    @Test
+    fun aNewFragmentTimestampGetsItsOwnRecoveryTimer() {
+        val first = ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey(
+            address = "radio-A",
+            senderNode = 123L,
+            imageId = 456L,
+            observedAt = 1_000L,
+        )
+        val nextFragment = first.copy(observedAt = 2_000L)
+
+        val scheduled = addIncomingRecoverySchedule(addIncomingRecoverySchedule(emptySet(), first), nextFragment)
+
+        assertEquals(setOf(first, nextFragment), scheduled)
+    }
+
 }
