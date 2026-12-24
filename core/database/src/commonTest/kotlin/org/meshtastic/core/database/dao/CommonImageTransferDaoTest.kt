@@ -454,7 +454,7 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
-    fun interruptedRecoveryBatchReleasesOnlyUnsentBitsForRetryInSameRound() = runTest {
+    fun interruptedRecoveryBatchResumesFromDurableRoomStateAfterReconnect() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
         val dao = db.imageTransferDao()
@@ -465,22 +465,44 @@ abstract class CommonImageTransferDaoTest {
                 createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
             ),
         )
-        dao.insertFragmentsIgnore((0 until 4).map { index ->
+        val originalFragments = (0 until 4).map { index ->
             ImageTransferFragmentEntity(
                 senderNode = 123L, imageId = 456L, fragmentIndex = index,
-                fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                fragmentData = byteArrayOf(index.toByte(), 42),
+                status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
                 updatedAt = 10L,
             )
-        })
+        }
+        dao.insertFragmentsIgnore(originalFragments)
 
         assertEquals(0b1111, dao.claimRecoveryFragments(123L, 456L, 1, 0b1111, 20L))
-        // Fragment zero was dispatched; the remaining three were interrupted before dispatch.
+        // Fragment zero reached dispatch; the remaining three were interrupted before dispatch.
         assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 1, 0b1110, 21L))
         assertEquals(0b0001, dao.getTransfer(123L, 456L)?.requestedMask)
-        assertEquals(0b1110, dao.claimRecoveryFragments(123L, 456L, 1, 0b1111, 22L))
+
+        // A replacement sender session reconstructs its work exclusively from durable Room state.
+        val resumedTransfer = requireNotNull(dao.getTransfer(123L, 456L))
+        val resumedFragments = dao.getFragments(123L, 456L)
+        assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, resumedTransfer.state)
+        assertEquals(1, resumedTransfer.recoveryRound)
+        assertEquals(0b0001, resumedTransfer.requestedMask)
+        assertEquals((0 until 4).toList(), resumedFragments.map { it.fragmentIndex })
+        assertEquals(
+            originalFragments.map { it.fragmentData.toList() },
+            resumedFragments.map { it.fragmentData.toList() },
+        )
+
+        // A repeated request in the same round reclaims only the interrupted suffix.
+        assertEquals(0b1110, dao.claimRecoveryFragments(
+            resumedTransfer.senderNode,
+            resumedTransfer.imageId,
+            resumedTransfer.recoveryRound,
+            0b1111,
+            22L,
+        ))
         assertEquals(0b1111, dao.getTransfer(123L, 456L)?.requestedMask)
 
-        // A stale cleanup from round one must not clear any bits claimed in round two.
+        // A later round owns a new mask; delayed cleanup from round one cannot clear it.
         assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 2, 0b0010, 23L))
         assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 1, 0b1111, 24L))
         assertEquals(0b0010, dao.getTransfer(123L, 456L)?.requestedMask)
