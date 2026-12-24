@@ -258,7 +258,7 @@ class ImageTransferPacketHandlerImpl(
             }
             val handle = paced.value
             if (!paced.admitted || !paced.dispatched || handle == null) {
-                releaseIncomingRecoveryClaim(senderNode, imageId, round, missingMask)
+                releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
                 return@handledLaunch
             }
             try {
