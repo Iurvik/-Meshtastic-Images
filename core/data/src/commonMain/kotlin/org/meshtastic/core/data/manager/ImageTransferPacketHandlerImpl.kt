@@ -57,9 +57,10 @@ class ImageTransferPacketHandlerImpl(
     private val incomingPersistenceMutex = Mutex()
 
     override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
+        val address = radioInterfaceService.activeSession.value?.address ?: return
         val payload = packet.decoded?.payload?.toByteArray() ?: return
         if (payload.isRecoveryRequestEnvelope()) {
-            handleRecoveryRequest(payload)
+            handleRecoveryRequest(payload, address)
             return
         }
         if (!payload.isImageFragmentEnvelope()) return
@@ -100,15 +101,15 @@ class ImageTransferPacketHandlerImpl(
             incomingPersistenceMutex.withLock {
                 try {
                     val inserted = retryIncomingImagePersistence {
-                        databaseProvider.withDb { db ->
+                        databaseProvider.withDbForAddress(address) { db ->
                             db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
                         } ?: throw IllegalStateException("No active database for incoming image fragment")
                     } > 0L
-                    if (inserted) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp)
+                    if (inserted) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp, address)
                 } catch (exception: IllegalArgumentException) {
                     // Metadata or same-index byte conflicts are terminal for this transfer identity.
                     retryIncomingImagePersistence {
-                        databaseProvider.withDb { db ->
+                        databaseProvider.withDbForAddress(address) { db ->
                             db.imageTransferDao().getTransfer(senderNode, fragment.imageId)?.let { existing ->
                                 db.imageTransferDao().updateTransfer(
                                     existing.copy(
@@ -128,11 +129,11 @@ class ImageTransferPacketHandlerImpl(
     }
 
     /** Waits for a quiet incomplete transfer, then broadcasts a bounded recovery request. */
-    private fun scheduleIncomingRecovery(senderNode: Long, imageId: Long, observedAt: Long) {
+    private fun scheduleIncomingRecovery(senderNode: Long, imageId: Long, observedAt: Long, address: String) {
         scope.handledLaunch {
             delay(RECOVERY_QUIET_PERIOD_MILLIS)
             val initial = retryIncomingImagePersistence {
-                databaseProvider.withReadDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().getTransfer(senderNode, imageId)
                 }
             } ?: return@handledLaunch
@@ -140,7 +141,7 @@ class ImageTransferPacketHandlerImpl(
                 initial.lastFragmentAt != observedAt || initial.recoveryRound >= MAX_RECOVERY_ROUNDS
             ) return@handledLaunch
             val initialFragments = retryIncomingImagePersistence {
-                databaseProvider.withReadDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().getFragments(senderNode, imageId)
                 }
             }
@@ -149,7 +150,7 @@ class ImageTransferPacketHandlerImpl(
 
             delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
             val current = retryIncomingImagePersistence {
-                databaseProvider.withReadDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().getTransfer(senderNode, imageId)
                 }
             } ?: return@handledLaunch
@@ -157,7 +158,7 @@ class ImageTransferPacketHandlerImpl(
                 current.lastFragmentAt != observedAt || current.recoveryRound >= MAX_RECOVERY_ROUNDS
             ) return@handledLaunch
             val currentFragments = retryIncomingImagePersistence {
-                databaseProvider.withReadDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().getFragments(senderNode, imageId)
                 }
             }
@@ -179,7 +180,8 @@ class ImageTransferPacketHandlerImpl(
             // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.
             if (missingMask == 0) return@handledLaunch
 
-            val session = radioInterfaceService.activeSession.value ?: return@handledLaunch
+            val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address }
+                ?: return@handledLaunch
             if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
             val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
             val nodeNum = nodeManager.myNodeNum.value ?: return@handledLaunch
@@ -191,7 +193,7 @@ class ImageTransferPacketHandlerImpl(
             }
             val round = current.recoveryRound + 1
             val claimed = retryIncomingImagePersistence {
-                databaseProvider.withDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().claimIncomingRecoveryRound(
                         senderNode, imageId, round, missingMask, nowMillis,
                     )
@@ -250,7 +252,7 @@ class ImageTransferPacketHandlerImpl(
             } catch (cancelled: CancellationException) {
                 // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
                 if (!dispatchStarted) {
-                    releaseIncomingRecoveryClaim(senderNode, imageId, round, missingMask)
+                    releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask)
                 }
                 throw cancelled
             }
@@ -271,7 +273,7 @@ class ImageTransferPacketHandlerImpl(
     }
 
     /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
-    private suspend fun handleRecoveryRequest(payload: ByteArray) {
+    private suspend fun handleRecoveryRequest(payload: ByteArray, address: String) {
         val request = try {
             ImageTransferProtocol.decodeRecoveryRequest(payload)
         } catch (exception: IllegalArgumentException) {
@@ -286,17 +288,16 @@ class ImageTransferPacketHandlerImpl(
         val senderNode = nodeNum.toLong() and UINT32_MAX
         if (request.targetSenderNode != senderNode) return
 
+        val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address } ?: return
+        if (!radioInterfaceService.isSessionActive(session)) return
         val transfer = retryIncomingImagePersistence {
-            databaseProvider.withReadDb { db ->
+            databaseProvider.withDbForAddress(address) { db ->
                 db.imageTransferDao().getTransfer(senderNode, request.imageId)
             }
         } ?: return
         if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
             transfer.imageCrc32 != request.imageCrc32 || transfer.fragmentCount != request.fragmentCount
         ) return
-
-        val session = radioInterfaceService.activeSession.value ?: return
-        if (!radioInterfaceService.isSessionActive(session)) return
         val client = radioInterfaceService.clientForSession(session) ?: return
         val channel = try {
             ContactKey(transfer.contactKey).channel
@@ -305,7 +306,7 @@ class ImageTransferPacketHandlerImpl(
             return
         }
         val newlyRequestedMask = retryIncomingImagePersistence {
-            databaseProvider.withDb { db ->
+            databaseProvider.withDbForAddress(address) { db ->
                 db.imageTransferDao().claimRecoveryFragments(
                     senderNode = senderNode,
                     imageId = request.imageId,
@@ -321,7 +322,7 @@ class ImageTransferPacketHandlerImpl(
         var unsentMask = newlyRequestedMask
         try {
             val fragments = retryIncomingImagePersistence {
-                databaseProvider.withReadDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     indices.mapNotNull { index ->
                         db.imageTransferDao().getFragment(senderNode, request.imageId, index)
                     }
@@ -410,12 +411,13 @@ class ImageTransferPacketHandlerImpl(
                 }
             }
         } finally {
-            releaseRecoveryFragments(senderNode, request.imageId, request.round, unsentMask)
+            releaseRecoveryFragments(address, senderNode, request.imageId, request.round, unsentMask)
         }
     }
 
     /** Releases only unsent outgoing recovery bits; a stale round cannot clear a newer request mask. */
     private suspend fun releaseRecoveryFragments(
+        address: String,
         senderNode: Long,
         imageId: Long,
         round: Int,
@@ -424,7 +426,7 @@ class ImageTransferPacketHandlerImpl(
         if (unsentMask == 0) return
         withContext(NonCancellable) {
             retryIncomingImagePersistence {
-                databaseProvider.withDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().releaseRecoveryFragments(
                         senderNode = senderNode,
                         imageId = imageId,
@@ -439,6 +441,7 @@ class ImageTransferPacketHandlerImpl(
 
     /** Rolls back only the exact reservation whose packet was definitely not dispatched. */
     private suspend fun releaseIncomingRecoveryClaim(
+        address: String,
         senderNode: Long,
         imageId: Long,
         round: Int,
@@ -446,7 +449,7 @@ class ImageTransferPacketHandlerImpl(
     ) {
         withContext(NonCancellable) {
             retryIncomingImagePersistence {
-                databaseProvider.withDb { db ->
+                databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().releaseIncomingRecoveryRound(
                         senderNode = senderNode,
                         imageId = imageId,
