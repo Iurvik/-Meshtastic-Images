@@ -29,6 +29,46 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun deletingExpiredTransfersUsesStrictCutoffAndCascadesFragments() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        fun transfer(imageId: Long, updatedAt: Long) = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = imageId,
+            fragmentCount = 1,
+            encodedSize = 3,
+            imageCrc32 = imageId,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = updatedAt,
+            updatedAt = updatedAt,
+            lastFragmentAt = updatedAt,
+        )
+        fun fragment(imageId: Long, updatedAt: Long) = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = imageId,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = updatedAt,
+        )
+
+        dao.insertTransfer(transfer(imageId = 1L, updatedAt = 99L))
+        dao.insertTransfer(transfer(imageId = 2L, updatedAt = 100L))
+        dao.insertTransfer(transfer(imageId = 3L, updatedAt = 101L))
+        dao.insertFragmentIgnore(fragment(imageId = 1L, updatedAt = 99L))
+        dao.insertFragmentIgnore(fragment(imageId = 3L, updatedAt = 101L))
+
+        assertEquals(1, dao.deleteExpiredTransfers(cutoff = 100L))
+        assertEquals(null, dao.getTransfer(123L, 1L))
+        assertEquals(0, dao.getFragments(123L, 1L).size)
+        assertEquals(100L, dao.getTransfer(123L, 2L)?.updatedAt)
+        assertEquals(101L, dao.getTransfer(123L, 3L)?.updatedAt)
+        assertEquals(1, dao.getFragments(123L, 3L).size)
+    }
+
+    @Test
     fun savingAnotherFragmentPreservesPersistedRecoveryAndDispatchState() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
