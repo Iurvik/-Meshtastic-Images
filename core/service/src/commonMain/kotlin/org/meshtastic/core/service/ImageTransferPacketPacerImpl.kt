@@ -25,9 +25,16 @@ class ImageTransferPacketPacerImpl(
         dispatch: suspend () -> ImageTransferPacedDispatch<T>,
     ): ImageTransferPacedDispatch<T> = mutex.withLock {
         if (hasDispatched) delay(intervalMillis())
-        val result = dispatch()
-        if (result.dispatched) hasDispatched = true
-        result
+        try {
+            val result = dispatch()
+            if (result.dispatched) hasDispatched = true
+            result
+        } catch (failure: Throwable) {
+            // Cancellation or failure after a dispatch attempt is ambiguous: the packet may already
+            // have left the host queue. Keep the global pacing window rather than risking a burst.
+            hasDispatched = true
+            throw failure
+        }
     }
 
     private companion object {
