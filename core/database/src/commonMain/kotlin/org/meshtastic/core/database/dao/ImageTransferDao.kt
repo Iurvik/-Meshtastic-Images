@@ -15,6 +15,7 @@ import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Update
 import kotlinx.coroutines.flow.Flow
+import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 
@@ -286,6 +287,63 @@ interface ImageTransferDao {
 
     @Query("DELETE FROM image_transfer WHERE updated_at < :cutoff")
     suspend fun deleteExpiredTransfers(cutoff: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCompletedImageIgnore(image: ImageMessageEntity): Long
+
+    @Query("SELECT * FROM image_message WHERE image_id = :imageId AND from_num = :fromNum LIMIT 1")
+    suspend fun getCompletedImage(imageId: Int, fromNum: Int): ImageMessageEntity?
+
+    @Query(
+        "UPDATE image_transfer SET state = :completeState, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 0 AND state = :inProgressState",
+    )
+    suspend fun markIncomingTransferComplete(
+        senderNode: Long,
+        imageId: Long,
+        updatedAt: Long,
+        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
+        completeState: String = ImageTransferEntity.STATE_COMPLETE,
+    ): Int
+
+    /** Atomically publishes the rendered image and makes the transfer terminal. */
+    @Transaction
+    suspend fun completeIncomingTransfer(
+        senderNode: Long,
+        imageId: Long,
+        expectedTransfer: ImageTransferEntity,
+        expectedFragments: List<ImageTransferFragmentEntity>,
+        image: ImageMessageEntity,
+        updatedAt: Long,
+    ): Boolean {
+        val current = getTransfer(senderNode, imageId) ?: return false
+        if (current.isOutgoing) return false
+        if (current.state == ImageTransferEntity.STATE_COMPLETE) return getCompletedImage(image.imageId, image.fromNum) != null
+        if (current.state != ImageTransferEntity.STATE_IN_PROGRESS) return false
+        if (current.fragmentCount != expectedTransfer.fragmentCount ||
+            current.encodedSize != expectedTransfer.encodedSize ||
+            current.imageCrc32 != expectedTransfer.imageCrc32
+        ) return false
+
+        val stored = getFragments(senderNode, imageId)
+        if (stored.size != current.fragmentCount || expectedFragments.size != stored.size) return false
+        if (stored.indices.any { index ->
+                val left = stored[index]
+                val right = expectedFragments[index]
+                left.fragmentIndex != right.fragmentIndex || !left.fragmentData.contentEquals(right.fragmentData)
+            }
+        ) return false
+
+        val existingImage = getCompletedImage(image.imageId, image.fromNum)
+        if (existingImage != null) {
+            require(existingImage.imageData.contentEquals(image.imageData) &&
+                existingImage.width == image.width && existingImage.height == image.height
+            ) { "A different image already exists for this sender and image ID" }
+        } else {
+            insertCompletedImageIgnore(image)
+        }
+        return markIncomingTransferComplete(senderNode, imageId, updatedAt) == 1
+    }
 
     @Transaction
     suspend fun saveTransferWithFragment(

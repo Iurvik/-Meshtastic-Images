@@ -27,6 +27,7 @@ import org.meshtastic.core.common.di.ServiceScope
 import org.meshtastic.core.common.util.handledLaunch
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
+import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.model.ContactKey
@@ -81,12 +82,15 @@ class ImageTransferPacketHandlerImpl(
                         } ?: throw IllegalStateException("No active database while resuming image recovery")
                     }
                     incomplete.forEach { transfer ->
-                        scheduleIncomingRecovery(
-                            senderNode = transfer.senderNode,
-                            imageId = transfer.imageId,
-                            observedAt = transfer.lastFragmentAt,
-                            address = address,
-                        )
+                        val completed = tryCompleteIncomingTransfer(address, transfer.senderNode, transfer.imageId)
+                        if (!completed) {
+                            scheduleIncomingRecovery(
+                                senderNode = transfer.senderNode,
+                                imageId = transfer.imageId,
+                                observedAt = transfer.lastFragmentAt,
+                                address = address,
+                            )
+                        }
                     }
 
                     while (radioInterfaceService.isSessionActive(session)) {
@@ -153,7 +157,10 @@ class ImageTransferPacketHandlerImpl(
                             db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
                         } ?: throw IllegalStateException("No active database for incoming image fragment")
                     } > 0L
-                    if (inserted) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp, address)
+                    if (inserted) {
+                        val completed = tryCompleteIncomingTransfer(address, senderNode, fragment.imageId)
+                        if (!completed) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp, address)
+                    }
                 } catch (exception: IllegalArgumentException) {
                     // Metadata or same-index byte conflicts are terminal for this transfer identity.
                     retryIncomingImagePersistence {
@@ -173,6 +180,76 @@ class ImageTransferPacketHandlerImpl(
                     }
                 }
             }
+        }
+    }
+
+
+    /**
+     * Rebuilds from durable Room fragments so process restarts and duplicate final packets are safe.
+     * Only a fully validated Dither24 image is published; image row and COMPLETE state commit atomically.
+     */
+    private suspend fun tryCompleteIncomingTransfer(address: String, senderNode: Long, imageId: Long): Boolean {
+        val snapshot = retryIncomingImagePersistence {
+            databaseProvider.withDbForAddress(address) { db ->
+                val transfer = db.imageTransferDao().getTransfer(senderNode, imageId) ?: return@withDbForAddress null
+                if (transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS) {
+                    return@withDbForAddress null
+                }
+                val fragments = db.imageTransferDao().getFragments(senderNode, imageId)
+                if (fragments.size != transfer.fragmentCount) return@withDbForAddress null
+                transfer to fragments
+            } ?: throw IllegalStateException("No active database while assembling incoming image")
+        } ?: return false
+
+        val (transfer, fragments) = snapshot
+        return try {
+            val ordered = fragments.sortedBy { it.fragmentIndex }
+            require(ordered.map { it.fragmentIndex } == (0 until transfer.fragmentCount).toList()) {
+                "Incoming image fragment indexes are incomplete"
+            }
+            val rendered = assembleIncomingImage(
+                fragments = ordered.map { it.fragmentData },
+                fragmentCount = transfer.fragmentCount,
+                encodedSize = transfer.encodedSize,
+                expectedCrc32 = transfer.imageCrc32,
+            )
+            val localNode = nodeManager.myNodeNum.value ?: return false
+            val image = ImageMessageEntity(
+                imageId = transfer.imageId.toInt(),
+                contactKey = transfer.contactKey,
+                fromNum = transfer.senderNode.toInt(),
+                toNum = localNode,
+                receivedTime = transfer.lastFragmentAt,
+                isOutgoing = false,
+                width = rendered.width,
+                height = rendered.height,
+                imageData = rendered.pixels,
+            )
+            retryIncomingImagePersistence {
+                databaseProvider.withDbForAddress(address) { db ->
+                    db.imageTransferDao().completeIncomingTransfer(
+                        senderNode = senderNode,
+                        imageId = imageId,
+                        expectedTransfer = transfer,
+                        expectedFragments = ordered,
+                        image = image,
+                        updatedAt = nowMillis,
+                    )
+                } ?: throw IllegalStateException("No active database while publishing incoming image")
+            }
+        } catch (exception: IllegalArgumentException) {
+            retryIncomingImagePersistence {
+                databaseProvider.withDbForAddress(address) { db ->
+                    val current = db.imageTransferDao().getTransfer(senderNode, imageId)
+                    if (current != null && current.state == ImageTransferEntity.STATE_IN_PROGRESS) {
+                        db.imageTransferDao().updateTransfer(
+                            current.copy(state = ImageTransferEntity.STATE_CONFLICT, updatedAt = nowMillis),
+                        )
+                    }
+                } ?: throw IllegalStateException("No active database while recording invalid image")
+            }
+            Logger.w(exception) { "Rejecting invalid assembled image sender=$senderNode imageId=$imageId" }
+            false
         }
     }
 
