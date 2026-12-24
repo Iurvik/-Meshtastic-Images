@@ -465,6 +465,48 @@ class DatabaseMergerTest {
     }
 
     @Test
+    fun mergeNeverReopensExpiredImageTransfers() = runTest {
+        dest.imageTransferDao().insertTransfer(
+            ImageTransferEntity(
+                senderNode = 31L,
+                imageId = 102L,
+                fragmentCount = 1,
+                encodedSize = 2,
+                imageCrc32 = 789L,
+                isOutgoing = false,
+                contactKey = "0!node",
+                createdAt = 1,
+                updatedAt = 10,
+                lastFragmentAt = 10,
+                state = ImageTransferEntity.STATE_EXPIRED,
+            ),
+        )
+        source.imageTransferDao().insertTransfer(
+            ImageTransferEntity(
+                senderNode = 31L,
+                imageId = 102L,
+                fragmentCount = 1,
+                encodedSize = 2,
+                imageCrc32 = 789L,
+                isOutgoing = false,
+                contactKey = "0!node",
+                createdAt = 1,
+                updatedAt = 30,
+                lastFragmentAt = 30,
+                state = ImageTransferEntity.STATE_IN_PROGRESS,
+            ),
+        )
+
+        DatabaseMerger.merge(source, dest, sourceName)
+
+        assertEquals(
+            ImageTransferEntity.STATE_EXPIRED,
+            dest.imageTransferDao().getTransfer(31L, 102L)?.state,
+            "a newer stale in-progress snapshot cannot reopen an expired transfer",
+        )
+    }
+
+    @Test
     fun mergeMarksConflictingImageTransferWithoutReplacingFragmentBytes() = runTest {
         dest.imageTransferDao().saveTransferWithFragment(
             ImageTransferEntity(
