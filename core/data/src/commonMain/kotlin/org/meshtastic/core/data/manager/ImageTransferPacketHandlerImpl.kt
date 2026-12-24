@@ -136,7 +136,8 @@ class ImageTransferPacketHandlerImpl(
     }
 
     override suspend fun handleReceived(packet: MeshPacket, contactKey: String) {
-        val address = radioInterfaceService.activeSession.value?.address ?: return
+        val session = radioInterfaceService.activeSession.value ?: return
+        val address = session.address
         val payload = packet.decoded?.payload?.toByteArray() ?: return
         if (payload.isRecoveryRequestEnvelope()) {
             handleRecoveryRequest(payload, address)
@@ -174,42 +175,65 @@ class ImageTransferPacketHandlerImpl(
             updatedAt = timestamp,
         )
 
-        // Keep inbound packet handling responsive while Room is temporarily unavailable. The service-scoped
-        // job owns the durable write and retries it before scheduling recovery.
+        // Keep the validated packet in this service-scoped job until Room accepts it. Each bounded
+        // retry batch releases the mutex before backing off, so one unavailable database cannot
+        // permanently block other incoming transfers.
         scope.handledLaunch {
-            incomingPersistenceMutex.withLock {
-                try {
-                    val inserted = retryIncomingImagePersistence {
-                        databaseProvider.withDbForAddress(address) { db ->
-                            db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
-                        } ?: throw IllegalStateException("No active database for incoming image fragment")
-                    } > 0L
-                    if (inserted) {
-                        val completed = tryCompleteIncomingTransfer(address, senderNode, fragment.imageId)
-                        if (!completed) scheduleIncomingRecovery(senderNode, fragment.imageId, timestamp, address)
+            retryIncomingImagePersistenceWhileActive(
+                isActive = { radioInterfaceService.isSessionActive(session) },
+            ) {
+                incomingPersistenceMutex.withLock {
+                    var terminalConflict = false
+                    try {
+                        retryIncomingImagePersistence {
+                            databaseProvider.withDbForAddress(address) { db ->
+                                db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
+                            } ?: throw IllegalStateException("No active database for incoming image fragment")
+                        }
+                    } catch (exception: IllegalArgumentException) {
+                        // Metadata or same-index byte conflicts are terminal for this transfer identity.
+                        retryIncomingImagePersistence {
+                            databaseProvider.withDbForAddress(address) { db ->
+                                db.imageTransferDao().getTransfer(senderNode, fragment.imageId)?.let { existing ->
+                                    db.imageTransferDao().updateTransfer(
+                                        existing.copy(
+                                            state = ImageTransferEntity.STATE_CONFLICT,
+                                            updatedAt = timestamp,
+                                        ),
+                                    )
+                                }
+                            } ?: throw IllegalStateException("No active database while recording image conflict")
+                        }
+                        Logger.w(exception) {
+                            "Conflicting image fragment for sender=$senderNode imageId=${fragment.imageId}"
+                        }
+                        terminalConflict = true
                     }
-                } catch (exception: IllegalArgumentException) {
-                    // Metadata or same-index byte conflicts are terminal for this transfer identity.
-                    retryIncomingImagePersistence {
-                        databaseProvider.withDbForAddress(address) { db ->
-                            db.imageTransferDao().getTransfer(senderNode, fragment.imageId)?.let { existing ->
-                                db.imageTransferDao().updateTransfer(
-                                    existing.copy(
-                                        state = ImageTransferEntity.STATE_CONFLICT,
-                                        updatedAt = timestamp,
-                                    ),
+
+                    if (!terminalConflict) {
+                        // Re-read durable state even when this packet was a duplicate: a previous
+                        // attempt may have stored it but failed while assembling/publishing.
+                        val persistedTransfer = retryIncomingImagePersistence {
+                            databaseProvider.withDbForAddress(address) { db ->
+                                db.imageTransferDao().getTransfer(senderNode, fragment.imageId)
+                            } ?: throw IllegalStateException("No active database while checking incoming image")
+                        } ?: return@withLock
+                        if (persistedTransfer.state == ImageTransferEntity.STATE_IN_PROGRESS) {
+                            val completed = tryCompleteIncomingTransfer(address, senderNode, fragment.imageId)
+                            if (!completed) {
+                                scheduleIncomingRecovery(
+                                    senderNode = senderNode,
+                                    imageId = fragment.imageId,
+                                    observedAt = persistedTransfer.lastFragmentAt,
+                                    address = address,
                                 )
                             }
-                        } ?: throw IllegalStateException("No active database while recording image conflict")
-                    }
-                    Logger.w(exception) {
-                        "Conflicting image fragment for sender=$senderNode imageId=${fragment.imageId}"
+                        }
                     }
                 }
             }
         }
     }
-
 
     /**
      * Rebuilds from durable Room fragments so process restarts and duplicate final packets are safe.
@@ -733,6 +757,30 @@ internal suspend fun <T> retryIncomingImagePersistence(
         }
     }
     error("Unreachable persistence retry state")
+}
+
+/**
+ * Keeps an in-memory incoming packet alive across temporary database outages while its radio
+ * session remains active. The operation must release its own locks before this helper backs off.
+ */
+internal suspend fun <T> retryIncomingImagePersistenceWhileActive(
+    retryDelayMillis: Long = 5_000L,
+    isActive: () -> Boolean,
+    operation: suspend () -> T,
+): T {
+    require(retryDelayMillis >= 0)
+    while (isActive()) {
+        try {
+            return operation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (invalid: IllegalArgumentException) {
+            throw invalid
+        } catch (_: Exception) {
+            delay(retryDelayMillis)
+        }
+    }
+    throw CancellationException("Radio session ended before incoming image persistence completed")
 }
 
 /** Expands a validated missing-fragment bitmask in deterministic wire-index order. */

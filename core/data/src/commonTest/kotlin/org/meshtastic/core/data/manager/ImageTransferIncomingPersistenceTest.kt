@@ -87,6 +87,41 @@ class ImageTransferIncomingPersistenceTest {
     }
 
     @Test
+    fun persistenceRetriesAfterBoundedBatchFailsWhileSessionRemainsActive() = runTest {
+        var attempts = 0
+
+        val result = retryIncomingImagePersistenceWhileActive(
+            retryDelayMillis = 0,
+            isActive = { true },
+        ) {
+            attempts++
+            if (attempts == 6) "saved" else error("temporary database outage")
+        }
+
+        assertEquals("saved", result)
+        assertEquals(6, attempts)
+    }
+
+    @Test
+    fun persistenceStopsWhenRadioSessionEnds() = runTest {
+        var active = true
+        var attempts = 0
+
+        assertFailsWith<CancellationException> {
+            retryIncomingImagePersistenceWhileActive(
+                retryDelayMillis = 0,
+                isActive = { active },
+            ) {
+                attempts++
+                active = false
+                error("database unavailable")
+            }
+        }
+
+        assertEquals(1, attempts)
+    }
+
+    @Test
     fun protocolConflictIsNotRetried() = runTest {
         var attempts = 0
 
