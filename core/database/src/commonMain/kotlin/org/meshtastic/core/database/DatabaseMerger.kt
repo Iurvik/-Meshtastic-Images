@@ -274,6 +274,10 @@ object DatabaseMerger {
                     hasFragmentConflict -> ImageTransferEntity.STATE_CONFLICT
                     existing.state == ImageTransferEntity.STATE_CONFLICT ||
                         incoming.state == ImageTransferEntity.STATE_CONFLICT -> ImageTransferEntity.STATE_CONFLICT
+                    // A completed transfer is terminal. A newer stale IN_PROGRESS snapshot from another
+                    // transport must never reopen it and make the sender enqueue its fragments again.
+                    existing.state == ImageTransferEntity.STATE_COMPLETE ||
+                        incoming.state == ImageTransferEntity.STATE_COMPLETE -> ImageTransferEntity.STATE_COMPLETE
                     incoming.updatedAt > existing.updatedAt -> incoming.state
                     else -> existing.state
                 }
