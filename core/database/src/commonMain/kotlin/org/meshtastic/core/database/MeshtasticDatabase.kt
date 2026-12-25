@@ -176,7 +176,7 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         AutoMigration(from = 68, to = 69),
         AutoMigration(from = 69, to = 70, spec = AutoMigration69to70::class),
         AutoMigration(from = 70, to = 71),
-        AutoMigration(from = 71, to = 72),
+        // 71 -> 72 is manual because its exported schema is intentionally not used as an auto-migration target.
     ],
     version = 73,
     exportSchema = true,
@@ -310,6 +310,32 @@ abstract class MeshtasticDatabase : RoomDatabase() {
             }
 
         /**
+         * Adds durable per-requester recovery tracking for outgoing image transfers.
+         * This is manual so the 71 -> 72 step does not depend on a checked-in schema 72 artifact.
+         */
+        internal val MIGRATION_71_72: Migration =
+            object : Migration(71, 72) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.executeSQL(
+                        "CREATE TABLE IF NOT EXISTS `image_transfer_recovery_request` (" +
+                            "`sender_node` INTEGER NOT NULL, `image_id` INTEGER NOT NULL, " +
+                            "`requester_node` INTEGER NOT NULL, `round` INTEGER NOT NULL, " +
+                            "`requested_mask` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`sender_node`, `image_id`, `requester_node`), " +
+                            "FOREIGN KEY(`sender_node`, `image_id`) REFERENCES `image_transfer`" +
+                            "(`sender_node`, `image_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                    )
+                    connection.executeSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_image_transfer_recovery_request_sender_node_image_id` " +
+                            "ON `image_transfer_recovery_request` (`sender_node`, `image_id`)",
+                    )
+                    check(!connection.returnsRows("PRAGMA foreign_key_check(`image_transfer_recovery_request`)")) {
+                        "image_transfer_recovery_request contains orphaned transfer references"
+                    }
+                }
+            }
+
+        /**
          * Stores one recovery reservation per requester and round. The previous primary key collapsed
          * all rounds into one row, making it impossible to preserve active reservations and reject stale
          * release callbacks independently.
@@ -356,7 +382,7 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          */
         fun <T : RoomDatabase> RoomDatabase.Builder<T>.configureCommon(): RoomDatabase.Builder<T> =
             this.fallbackToDestructiveMigration(dropAllTables = false)
-                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68, MIGRATION_72_73)
+                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68, MIGRATION_71_72, MIGRATION_72_73)
                 .setConnectionPoolTimeout(ROOM_POOL_ACQUIRE_TIMEOUT)
                 .setQueryCoroutineContext(ioDispatcher)
     }
