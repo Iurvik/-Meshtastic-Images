@@ -164,6 +164,13 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
             )
         } ?: 0
 
+    override suspend fun getRecoveryRequests(
+        senderNode: Long,
+        imageId: Long,
+        requesterNode: Long,
+    ): List<ImageTransferRecoveryRequestEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getRecoveryRequests(senderNode, imageId, requesterNode) }
+
     override suspend fun getRecoveryRequest(
         senderNode: Long,
         imageId: Long,

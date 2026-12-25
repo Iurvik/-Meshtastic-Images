@@ -208,39 +208,57 @@ interface ImageTransferDao {
         val transfer = getTransfer(senderNode, imageId) ?: return 0
         if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS) return 0
 
-        val previous = getRecoveryRequest(senderNode, imageId, requesterNode)
-        if (previous != null && round < previous.round) return 0
-        // A fragment already requested in an earlier round must not be re-claimed in a later
-        // round. Within the current round, however, new bits are unioned with its existing mask.
-        val currentRoundMask = if (previous?.round == round) previous.requestedMask else 0
-        val previouslyRequestedMask = currentRoundMask
+        val previousRequests = getRecoveryRequests(senderNode, imageId, requesterNode)
+        val latestRound = previousRequests.maxOfOrNull { it.round }
+        if (latestRound != null && round < latestRound) return 0
+
+        // Reservations remain active across rounds. A later round may request only fragments
+        // that were never claimed by this requester; other peers have independent reservations.
+        val activeMask = previousRequests.fold(0) { mask, request -> mask or request.requestedMask }
+        val currentRound = previousRequests.firstOrNull { it.round == round }
         val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
             mask or (1 shl fragment.fragmentIndex)
         }
-        val newMask = requestedMask and previouslyRequestedMask.inv() and availableMask
+        val newMask = requestedMask and activeMask.inv() and availableMask
         if (newMask == 0) return 0
 
-        val next = ImageTransferRecoveryRequestEntity(
-            senderNode = senderNode,
-            imageId = imageId,
-            requesterNode = requesterNode,
-            round = round,
-            requestedMask = currentRoundMask or newMask,
-            updatedAt = maxOf(previous?.updatedAt ?: updatedAt, updatedAt),
-        )
-        if (previous == null) insertRecoveryRequestIgnore(next) else updateRecoveryRequest(next)
+        val next = if (currentRound == null) {
+            ImageTransferRecoveryRequestEntity(
+                senderNode = senderNode,
+                imageId = imageId,
+                requesterNode = requesterNode,
+                round = round,
+                requestedMask = newMask,
+                updatedAt = updatedAt,
+            )
+        } else {
+            currentRound.copy(
+                requestedMask = currentRound.requestedMask or newMask,
+                updatedAt = maxOf(currentRound.updatedAt, updatedAt),
+            )
+        }
+        if (currentRound == null) insertRecoveryRequestIgnore(next) else updateRecoveryRequest(next)
         return newMask
     }
 
     @Query(
         "SELECT * FROM image_transfer_recovery_request " +
-            "WHERE sender_node = :senderNode AND image_id = :imageId AND requester_node = :requesterNode LIMIT 1",
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND requester_node = :requesterNode " +
+            "ORDER BY round ASC",
     )
+    suspend fun getRecoveryRequests(
+        senderNode: Long,
+        imageId: Long,
+        requesterNode: Long,
+    ): List<ImageTransferRecoveryRequestEntity>
+
+    /** Returns the newest round that still owns at least one reserved fragment. */
     suspend fun getRecoveryRequest(
         senderNode: Long,
         imageId: Long,
         requesterNode: Long,
-    ): ImageTransferRecoveryRequestEntity?
+    ): ImageTransferRecoveryRequestEntity? =
+        getRecoveryRequests(senderNode, imageId, requesterNode).lastOrNull { it.requestedMask != 0 }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRecoveryRequestIgnore(request: ImageTransferRecoveryRequestEntity): Long
@@ -258,8 +276,11 @@ interface ImageTransferDao {
         releasedMask: Int,
         updatedAt: Long,
     ): Int {
-        val previous = getRecoveryRequest(senderNode, imageId, requesterNode) ?: return 0
-        if (previous.round != round || previous.requestedMask and releasedMask == 0) return 0
+        val requests = getRecoveryRequests(senderNode, imageId, requesterNode)
+        // Once a newer round exists, a delayed failure callback from an older round is stale.
+        if (requests.maxOfOrNull { it.round } != round) return 0
+        val previous = requests.firstOrNull { it.round == round } ?: return 0
+        if (previous.requestedMask and releasedMask == 0) return 0
         updateRecoveryRequest(
             previous.copy(
                 requestedMask = previous.requestedMask and releasedMask.inv(),

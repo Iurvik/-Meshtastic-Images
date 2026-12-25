@@ -178,7 +178,7 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         AutoMigration(from = 70, to = 71),
         AutoMigration(from = 71, to = 72),
     ],
-    version = 72,
+    version = 73,
     exportSchema = true,
 )
 @androidx.room3.ConstructedBy(MeshtasticDatabaseConstructor::class)
@@ -310,6 +310,43 @@ abstract class MeshtasticDatabase : RoomDatabase() {
             }
 
         /**
+         * Stores one recovery reservation per requester and round. The previous primary key collapsed
+         * all rounds into one row, making it impossible to preserve active reservations and reject stale
+         * release callbacks independently.
+         */
+        internal val MIGRATION_72_73: Migration =
+            object : Migration(72, 73) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.executeSQL(
+                        "CREATE TABLE IF NOT EXISTS `_new_image_transfer_recovery_request` (" +
+                            "`sender_node` INTEGER NOT NULL, `image_id` INTEGER NOT NULL, " +
+                            "`requester_node` INTEGER NOT NULL, `round` INTEGER NOT NULL, " +
+                            "`requested_mask` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`sender_node`, `image_id`, `requester_node`, `round`), " +
+                            "FOREIGN KEY(`sender_node`, `image_id`) REFERENCES `image_transfer`" +
+                            "(`sender_node`, `image_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                    )
+                    connection.executeSQL(
+                        "INSERT INTO `_new_image_transfer_recovery_request` " +
+                            "(`sender_node`, `image_id`, `requester_node`, `round`, `requested_mask`, `updated_at`) " +
+                            "SELECT `sender_node`, `image_id`, `requester_node`, `round`, `requested_mask`, `updated_at` " +
+                            "FROM `image_transfer_recovery_request`",
+                    )
+                    connection.executeSQL("DROP TABLE `image_transfer_recovery_request`")
+                    connection.executeSQL(
+                        "ALTER TABLE `_new_image_transfer_recovery_request` RENAME TO `image_transfer_recovery_request`",
+                    )
+                    connection.executeSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_image_transfer_recovery_request_sender_node_image_id` " +
+                            "ON `image_transfer_recovery_request` (`sender_node`, `image_id`)",
+                    )
+                    check(!connection.returnsRows("PRAGMA foreign_key_check(`image_transfer_recovery_request`)")) {
+                        "image_transfer_recovery_request contains orphaned transfer references"
+                    }
+                }
+            }
+
+        /**
          * Configures a [RoomDatabase.Builder] with standard settings for this project.
          *
          * A file database keeps Room's default pool: one writer and several readers in WAL, so the query every observed
@@ -319,7 +356,7 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          */
         fun <T : RoomDatabase> RoomDatabase.Builder<T>.configureCommon(): RoomDatabase.Builder<T> =
             this.fallbackToDestructiveMigration(dropAllTables = false)
-                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68)
+                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68, MIGRATION_72_73)
                 .setConnectionPoolTimeout(ROOM_POOL_ACQUIRE_TIMEOUT)
                 .setQueryCoroutineContext(ioDispatcher)
     }

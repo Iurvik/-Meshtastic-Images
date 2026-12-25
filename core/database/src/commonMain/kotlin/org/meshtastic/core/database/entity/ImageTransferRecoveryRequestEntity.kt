@@ -12,7 +12,7 @@ import androidx.room3.Index
 /** Durable recovery-request deduplication for one receiver of an outgoing image transfer. */
 @Entity(
     tableName = "image_transfer_recovery_request",
-    primaryKeys = ["sender_node", "image_id", "requester_node"],
+    primaryKeys = ["sender_node", "image_id", "requester_node", "round"],
     foreignKeys = [
         ForeignKey(
             entity = ImageTransferEntity::class,
