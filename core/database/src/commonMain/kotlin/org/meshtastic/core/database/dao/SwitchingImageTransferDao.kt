@@ -13,6 +13,7 @@ import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.database.entity.ImageTransferRecoveryRequestEntity
 
 /**
  * Resolves the active per-device database for every transfer operation.
@@ -163,28 +164,45 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
             )
         } ?: 0
 
+    override suspend fun getRecoveryRequest(
+        senderNode: Long,
+        imageId: Long,
+        requesterNode: Long,
+    ): ImageTransferRecoveryRequestEntity? =
+        dbManager.withReadDb { it.imageTransferDao().getRecoveryRequest(senderNode, imageId, requesterNode) }
+
+    override suspend fun insertRecoveryRequestIgnore(request: ImageTransferRecoveryRequestEntity): Long =
+        dbManager.withDb { it.imageTransferDao().insertRecoveryRequestIgnore(request) } ?: -1L
+
+    override suspend fun updateRecoveryRequest(request: ImageTransferRecoveryRequestEntity) {
+        dbManager.withDb { it.imageTransferDao().updateRecoveryRequest(request) }
+    }
+
     override suspend fun claimRecoveryFragments(
         senderNode: Long,
         imageId: Long,
+        requesterNode: Long,
         round: Int,
         requestedMask: Int,
         updatedAt: Long,
     ): Int =
         dbManager.withDb {
-            it.imageTransferDao().claimRecoveryFragments(senderNode, imageId, round, requestedMask, updatedAt)
+            it.imageTransferDao().claimRecoveryFragments(
+                senderNode, imageId, requesterNode, round, requestedMask, updatedAt,
+            )
         } ?: 0
 
     override suspend fun releaseRecoveryFragments(
         senderNode: Long,
         imageId: Long,
+        requesterNode: Long,
         round: Int,
         releasedMask: Int,
         updatedAt: Long,
-        inProgressState: String,
     ): Int =
         dbManager.withDb {
             it.imageTransferDao().releaseRecoveryFragments(
-                senderNode, imageId, round, releasedMask, updatedAt, inProgressState,
+                senderNode, imageId, requesterNode, round, releasedMask, updatedAt,
             )
         } ?: 0
 
