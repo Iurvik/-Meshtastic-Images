@@ -25,6 +25,7 @@ import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.model.ContactKey
 import org.meshtastic.core.model.NodeAddress
+import org.meshtastic.core.repository.ConnectionIdentity
 import org.meshtastic.core.repository.ImageTransferSender
 import org.meshtastic.core.repository.ImageTransferPacketPacer
 import org.meshtastic.core.repository.ImageTransferPacedDispatch
@@ -44,6 +45,14 @@ import org.meshtastic.sdk.RadioClient
  * Resume transfers that already dispatched an initial fragment before starting a new image.
  * Among transfers in the same class, preserve FIFO order.
  */
+/** A cached local node number is usable only after this exact radio session completes its handshake. */
+internal fun localNodeNumForImageSession(
+    identity: ConnectionIdentity?,
+    session: RadioSessionContext,
+): Int? = identity
+    ?.takeIf { it.sessionGeneration == session.generation && it.address == session.address }
+    ?.nodeNum
+
 /** Only fragment zero starts an image's initial transmission interval. */
 internal fun shouldRecordInitialImageDispatch(fragmentIndex: Int): Boolean = fragmentIndex == 0
 
@@ -106,7 +115,7 @@ class ImageTransferSenderImpl(
             // Wait for an earlier session's app-lifetime write before reading PENDING fragments.
             persistenceQueue.awaitIdle()
             val client = radioInterfaceService.clientForSession(session) ?: return
-            val nodeNum = nodeManager.myNodeNum.value
+            val nodeNum = localNodeNumForImageSession(nodeManager.connectionIdentity.value, session)
             if (nodeNum == null) {
                 // A session is admitted before its handshake has necessarily published MyNodeInfo.
                 // Keep this session's sender alive so persisted transfers resume as soon as identity is ready.

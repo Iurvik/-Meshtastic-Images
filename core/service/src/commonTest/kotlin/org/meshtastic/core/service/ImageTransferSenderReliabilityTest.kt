@@ -15,12 +15,35 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.meshtastic.core.database.entity.ImageTransferEntity
+import org.meshtastic.core.repository.ConnectionIdentity
+import org.meshtastic.core.repository.RadioSessionContext
 import org.meshtastic.sdk.QueueReceipt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class ImageTransferSenderReliabilityTest {
+    @Test
+    fun senderRequiresIdentityFromTheExactActiveSession() {
+        val session = RadioSessionContext(generation = 8L, address = "tcp://radio-a")
+        val current = ConnectionIdentity(
+            sessionGeneration = 8L,
+            address = "tcp://radio-a",
+            nodeNum = 0x12345678,
+            deviceId = "device-a",
+        )
+        assertEquals(0x12345678, localNodeNumForImageSession(current, session))
+        assertEquals(
+            null,
+            localNodeNumForImageSession(current.copy(sessionGeneration = 7L), session),
+        )
+        assertEquals(
+            null,
+            localNodeNumForImageSession(current.copy(address = "tcp://radio-b"), session),
+        )
+        assertEquals(null, localNodeNumForImageSession(null, session))
+    }
+
     @Test
     fun resumedTransfersAreScheduledBeforeNewImages() {
         fun transfer(imageId: Long, createdAt: Long, lastDispatch: Long?) = ImageTransferEntity(
