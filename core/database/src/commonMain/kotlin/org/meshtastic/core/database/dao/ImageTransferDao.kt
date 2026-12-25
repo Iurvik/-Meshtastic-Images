@@ -364,6 +364,20 @@ interface ImageTransferDao {
         completeState: String = ImageTransferEntity.STATE_COMPLETE,
     ): Int
 
+    /** Marks an active incoming transfer conflicted without overwriting a terminal state. */
+    @Query(
+        "UPDATE image_transfer SET state = :conflictState, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId " +
+            "AND is_outgoing = 0 AND state = :inProgressState",
+    )
+    suspend fun markIncomingTransferConflict(
+        senderNode: Long,
+        imageId: Long,
+        updatedAt: Long,
+        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
+        conflictState: String = ImageTransferEntity.STATE_CONFLICT,
+    ): Int
+
     /** Atomically publishes the rendered image and makes the transfer terminal. */
     @Transaction
     suspend fun completeIncomingTransfer(

@@ -317,6 +317,36 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(byteArrayOf(1, 2, 3).toList(), dao.getFragment(123L, 456L, 0)?.fragmentData?.toList())
     }
     @Test
+    fun conflictTransitionCannotOverwriteTerminalTransfer() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val completed = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 1,
+            encodedSize = 3,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 200L,
+            lastFragmentAt = 100L,
+            state = ImageTransferEntity.STATE_COMPLETE,
+        )
+        dao.insertTransfer(completed)
+
+        assertEquals(0, dao.markIncomingTransferConflict(123L, 456L, 300L))
+        assertEquals(ImageTransferEntity.STATE_COMPLETE, dao.getTransfer(123L, 456L)?.state)
+        assertEquals(200L, dao.getTransfer(123L, 456L)?.updatedAt)
+
+        val active = completed.copy(imageId = 457L, state = ImageTransferEntity.STATE_IN_PROGRESS)
+        dao.insertTransfer(active)
+        assertEquals(1, dao.markIncomingTransferConflict(123L, 457L, 400L))
+        assertEquals(ImageTransferEntity.STATE_CONFLICT, dao.getTransfer(123L, 457L)?.state)
+    }
+
+    @Test
     fun terminalTransferDoesNotAcceptLateFragments() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db

@@ -237,14 +237,11 @@ class ImageTransferPacketHandlerImpl(
                         // Metadata or same-index byte conflicts are terminal for this transfer identity.
                         retryIncomingImagePersistence {
                             databaseProvider.withDbForAddress(address) { db ->
-                                db.imageTransferDao().getTransfer(senderNode, fragment.imageId)?.let { existing ->
-                                    db.imageTransferDao().updateTransfer(
-                                        existing.copy(
-                                            state = ImageTransferEntity.STATE_CONFLICT,
-                                            updatedAt = timestamp,
-                                        ),
+                                db.imageTransferDao().markIncomingTransferConflict(
+                                        senderNode = senderNode,
+                                        imageId = fragment.imageId,
+                                        updatedAt = timestamp,
                                     )
-                                }
                             } ?: throw IllegalStateException("No active database while recording image conflict")
                         }
                         Logger.w(exception) {
@@ -336,12 +333,11 @@ class ImageTransferPacketHandlerImpl(
         } catch (exception: IllegalArgumentException) {
             retryIncomingImagePersistence {
                 databaseProvider.withDbForAddress(address) { db ->
-                    val current = db.imageTransferDao().getTransfer(senderNode, imageId)
-                    if (current != null && current.state == ImageTransferEntity.STATE_IN_PROGRESS) {
-                        db.imageTransferDao().updateTransfer(
-                            current.copy(state = ImageTransferEntity.STATE_CONFLICT, updatedAt = nowMillis),
-                        )
-                    }
+                    db.imageTransferDao().markIncomingTransferConflict(
+                        senderNode = senderNode,
+                        imageId = imageId,
+                        updatedAt = nowMillis,
+                    )
                 } ?: throw IllegalStateException("No active database while recording invalid image")
             }
             Logger.w(exception) { "Rejecting invalid assembled image sender=$senderNode imageId=$imageId" }
