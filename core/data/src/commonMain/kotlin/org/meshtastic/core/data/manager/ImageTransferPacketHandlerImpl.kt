@@ -14,6 +14,7 @@ import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.SingleIn
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -132,10 +133,10 @@ class ImageTransferPacketHandlerImpl(
                             val completed = tryCompleteIncomingTransfer(address, transfer.senderNode, transfer.imageId)
                             if (!completed) {
                                 scheduleIncomingRecovery(
+                                    session = session,
                                     senderNode = transfer.senderNode,
                                     imageId = transfer.imageId,
                                     observedAt = transfer.lastFragmentAt,
-                                    address = address,
                                 )
                             }
                         }
@@ -264,10 +265,10 @@ class ImageTransferPacketHandlerImpl(
                             val completed = tryCompleteIncomingTransfer(address, senderNode, fragment.imageId)
                             if (!completed) {
                                 scheduleIncomingRecovery(
+                                    session = session,
                                     senderNode = senderNode,
                                     imageId = fragment.imageId,
                                     observedAt = persistedTransfer.lastFragmentAt,
-                                    address = address,
                                 )
                             }
                         }
@@ -356,14 +357,27 @@ class ImageTransferPacketHandlerImpl(
     }
 
     /** Waits for a quiet incomplete transfer, then broadcasts a bounded recovery request. */
-    private fun scheduleIncomingRecovery(senderNode: Long, imageId: Long, observedAt: Long, address: String) {
-        val scheduleKey = IncomingRecoveryScheduleKey(address, senderNode, imageId)
+    private fun scheduleIncomingRecovery(
+        session: RadioSessionContext,
+        senderNode: Long,
+        imageId: Long,
+        observedAt: Long,
+    ) {
+        val sessionScope = radioInterfaceService.sessionScope(session) ?: return
+        if (!radioInterfaceService.isSessionActive(session)) return
+        val address = session.address
+        val scheduleKey = IncomingRecoveryScheduleKey(
+            address = address,
+            sessionGeneration = session.generation,
+            senderNode = senderNode,
+            imageId = imageId,
+        )
         while (true) {
             val current = scheduledIncomingRecoveries.value
             if (scheduleKey in current) return
             if (scheduledIncomingRecoveries.compareAndSet(current, addIncomingRecoverySchedule(current, scheduleKey))) break
         }
-        scope.handledLaunch {
+        val worker = sessionScope.handledLaunch(start = CoroutineStart.UNDISPATCHED) {
             // Keep this outside try so finally can compare against the last quiet-period observation.
             var quietObservedAt = observedAt
             try {
@@ -435,11 +449,10 @@ class ImageTransferPacketHandlerImpl(
                 // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.
                 if (missingMask == 0) return@handledLaunch
 
-                val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address }
-                    ?: return@handledLaunch
                 if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
                 val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
-                val nodeNum = localNodeNumForImageSession(address) ?: return@handledLaunch
+                val nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value)
+                    ?: return@handledLaunch
                 val channel = try {
                     ContactKey(current.contactKey).channel
                 } catch (exception: IllegalArgumentException) {
@@ -537,26 +550,31 @@ class ImageTransferPacketHandlerImpl(
                 // check: a newer fragment may have arrived while this worker owned the key.
                 withContext(NonCancellable) {
                     scheduledIncomingRecoveries.update { it - scheduleKey }
-                    try {
-                        val latest = retryIncomingImagePersistence {
-                            databaseProvider.withDbForAddress(address) { db ->
-                                db.imageTransferDao().getTransfer(senderNode, imageId)
+                    if (radioInterfaceService.isSessionActive(session)) {
+                        try {
+                            val latest = retryIncomingImagePersistence {
+                                databaseProvider.withDbForAddress(address) { db ->
+                                    db.imageTransferDao().getTransfer(senderNode, imageId)
+                                }
                             }
-                        }
-                        if (latest != null && !latest.isOutgoing &&
-                            latest.state == ImageTransferEntity.STATE_IN_PROGRESS &&
-                            latest.recoveryRound < MAX_RECOVERY_ROUNDS && latest.lastFragmentAt != quietObservedAt
-                        ) {
-                            scheduleIncomingRecovery(senderNode, imageId, latest.lastFragmentAt, address)
-                        }
-                    } catch (exception: Exception) {
-                        Logger.w(exception) {
-                            "Unable to re-arm incoming image recovery after worker completion for imageId=$imageId"
+                            if (latest != null && !latest.isOutgoing &&
+                                latest.state == ImageTransferEntity.STATE_IN_PROGRESS &&
+                                latest.recoveryRound < MAX_RECOVERY_ROUNDS &&
+                                latest.lastFragmentAt != quietObservedAt
+                            ) {
+                                scheduleIncomingRecovery(session, senderNode, imageId, latest.lastFragmentAt)
+                            }
+                        } catch (exception: Exception) {
+                            Logger.w(exception) {
+                                "Unable to re-arm incoming image recovery after worker completion for imageId=$imageId"
+                            }
                         }
                     }
                 }
             }
         }
+        // Also covers cancellation before the worker body starts; generation-scoped keys cannot block a reconnect.
+        worker.invokeOnCompletion { scheduledIncomingRecoveries.update { it - scheduleKey } }
     }
 
     /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
@@ -780,6 +798,7 @@ class ImageTransferPacketHandlerImpl(
 
     internal data class IncomingRecoveryScheduleKey(
         val address: String,
+        val sessionGeneration: Long,
         val senderNode: Long,
         val imageId: Long,
     )

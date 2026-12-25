@@ -69,6 +69,7 @@ class ImageTransferRecoveryTest {
     fun reconnectDoesNotScheduleTheSameIncompleteTransferTwice() {
         val key = ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey(
             address = "radio-A",
+            sessionGeneration = 7L,
             senderNode = 123L,
             imageId = 456L,
         )
@@ -80,9 +81,25 @@ class ImageTransferRecoveryTest {
     }
 
     @Test
+    fun reconnectGenerationCanScheduleTheSameTransferIndependently() {
+        val previousSession = ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey(
+            address = "radio-A",
+            sessionGeneration = 7L,
+            senderNode = 123L,
+            imageId = 456L,
+        )
+        val reconnectedSession = previousSession.copy(sessionGeneration = 8L)
+
+        val scheduled = addIncomingRecoverySchedule(setOf(previousSession), reconnectedSession)
+
+        assertEquals(setOf(previousSession, reconnectedSession), scheduled)
+    }
+
+    @Test
     fun oneTransferIdentityOwnsOnlyOneRecoveryTimerAcrossNewFragments() {
         val firstArrival = ImageTransferPacketHandlerImpl.IncomingRecoveryScheduleKey(
             address = "radio-A",
+            sessionGeneration = 7L,
             senderNode = 123L,
             imageId = 456L,
         )
@@ -192,6 +209,7 @@ class ImageTransferRecoveryTest {
     fun repeatedRecoveryObservationUnionsMasks() {
         val key = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
             address = "radio-A",
+            sessionGeneration = 7L,
             senderNode = 123L,
             imageId = 456L,
             imageCrc32 = 789L,
