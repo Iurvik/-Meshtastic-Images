@@ -71,20 +71,24 @@ class ImageTransferPacketHandlerImpl(
         scope.handledLaunch {
             combine(radioInterfaceService.activeSession, nodeManager.connectionIdentity) { session, identity ->
                 session to identity
-            }.collect { (session, identity) ->
+            }.collectLatest { (session, identity) ->
                 if (session != null &&
                     radioInterfaceService.isSessionActive(session) &&
                     identity?.address == session.address && identity.sessionGeneration == session.generation
                 ) {
-                    val incomplete = retryIncomingImagePersistence {
-                        databaseProvider.withDbForAddress(session.address) { db ->
-                            db.imageTransferDao()
-                                .getTransfersByState(ImageTransferEntity.STATE_IN_PROGRESS)
-                                .filterNot { it.isOutgoing }
-                        } ?: throw IllegalStateException("No active database while completing incoming images")
-                    }
-                    incomplete.forEach { transfer ->
-                        tryCompleteIncomingTransfer(session.address, transfer.senderNode, transfer.imageId)
+                    // Retry the whole emission if a bounded DB retry batch is exhausted. collectLatest
+                    // cancels this work when either the session or its handshake identity changes.
+                    retryIncomingImagePersistenceWhileActive(isActive = { true }) {
+                        val incomplete = retryIncomingImagePersistence {
+                            databaseProvider.withDbForAddress(session.address) { db ->
+                                db.imageTransferDao()
+                                    .getTransfersByState(ImageTransferEntity.STATE_IN_PROGRESS)
+                                    .filterNot { it.isOutgoing }
+                            } ?: throw IllegalStateException("No active database while completing incoming images")
+                        }
+                        incomplete.forEach { transfer ->
+                            tryCompleteIncomingTransfer(session.address, transfer.senderNode, transfer.imageId)
+                        }
                     }
                 }
             }
@@ -95,43 +99,47 @@ class ImageTransferPacketHandlerImpl(
         scope.handledLaunch {
             radioInterfaceService.activeSession.collectLatest { session ->
                 if (session != null && radioInterfaceService.isSessionActive(session)) {
-                    val address = session.address
-                    // Run one cleanup immediately, then keep it periodic for this radio session.
-                    val cutoff = nowMillis - TRANSFER_RETENTION_MILLIS
-                    val deleted = retryIncomingImagePersistence {
-                        databaseProvider.withDbForAddress(address) { db ->
-                            db.imageTransferDao().deleteExpiredTransfers(cutoff)
-                        } ?: throw IllegalStateException("No active database while pruning image transfers")
-                    }
-                    if (deleted > 0) Logger.i { "Pruned $deleted expired image transfers for radio $address" }
-                    val incomplete = retryIncomingImagePersistence {
-                        databaseProvider.withDbForAddress(address) { db ->
-                            db.imageTransferDao()
-                                .getTransfersByState(ImageTransferEntity.STATE_IN_PROGRESS)
-                                .filterNot { it.isOutgoing }
-                        } ?: throw IllegalStateException("No active database while resuming image recovery")
-                    }
-                    incomplete.forEach { transfer ->
-                        val completed = tryCompleteIncomingTransfer(address, transfer.senderNode, transfer.imageId)
-                        if (!completed) {
-                            scheduleIncomingRecovery(
-                                senderNode = transfer.senderNode,
-                                imageId = transfer.imageId,
-                                observedAt = transfer.lastFragmentAt,
-                                address = address,
-                            )
-                        }
-                    }
-
-                    while (radioInterfaceService.isSessionActive(session)) {
-                        delay(TRANSFER_CLEANUP_INTERVAL_MILLIS)
-                        val cleanupCutoff = nowMillis - TRANSFER_RETENTION_MILLIS
-                        val pruned = retryIncomingImagePersistence {
+                    // A transient DB outage must not permanently kill this session's cleanup/recovery
+                    // collector. A new session emission cancels this retry loop through collectLatest.
+                    retryIncomingImagePersistenceWhileActive(isActive = { true }) {
+                        val address = session.address
+                        // Run one cleanup immediately, then keep it periodic for this radio session.
+                        val cutoff = nowMillis - TRANSFER_RETENTION_MILLIS
+                        val deleted = retryIncomingImagePersistence {
                             databaseProvider.withDbForAddress(address) { db ->
-                                db.imageTransferDao().deleteExpiredTransfers(cleanupCutoff)
+                                db.imageTransferDao().deleteExpiredTransfers(cutoff)
                             } ?: throw IllegalStateException("No active database while pruning image transfers")
                         }
-                        if (pruned > 0) Logger.i { "Pruned $pruned expired image transfers for radio $address" }
+                        if (deleted > 0) Logger.i { "Pruned $deleted expired image transfers for radio $address" }
+                        val incomplete = retryIncomingImagePersistence {
+                            databaseProvider.withDbForAddress(address) { db ->
+                                db.imageTransferDao()
+                                    .getTransfersByState(ImageTransferEntity.STATE_IN_PROGRESS)
+                                    .filterNot { it.isOutgoing }
+                            } ?: throw IllegalStateException("No active database while resuming image recovery")
+                        }
+                        incomplete.forEach { transfer ->
+                            val completed = tryCompleteIncomingTransfer(address, transfer.senderNode, transfer.imageId)
+                            if (!completed) {
+                                scheduleIncomingRecovery(
+                                    senderNode = transfer.senderNode,
+                                    imageId = transfer.imageId,
+                                    observedAt = transfer.lastFragmentAt,
+                                    address = address,
+                                )
+                            }
+                        }
+
+                        while (radioInterfaceService.isSessionActive(session)) {
+                            delay(TRANSFER_CLEANUP_INTERVAL_MILLIS)
+                            val cleanupCutoff = nowMillis - TRANSFER_RETENTION_MILLIS
+                            val pruned = retryIncomingImagePersistence {
+                                databaseProvider.withDbForAddress(address) { db ->
+                                    db.imageTransferDao().deleteExpiredTransfers(cleanupCutoff)
+                                } ?: throw IllegalStateException("No active database while pruning image transfers")
+                            }
+                            if (pruned > 0) Logger.i { "Pruned $pruned expired image transfers for radio $address" }
+                        }
                     }
                 }
             }

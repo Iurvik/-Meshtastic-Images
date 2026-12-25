@@ -173,4 +173,37 @@ class ImageTransferIncomingPersistenceTest {
 
         assertEquals(1, attempts)
     }
+
+    @Test
+    fun collectorRetryRestartsAfterBoundedPersistenceBatchExhaustion() = runTest {
+        var attempts = 0
+
+        val result = retryIncomingImagePersistenceWhileActive(retryDelayMillis = 0, isActive = { true }) {
+            retryIncomingImagePersistence(retryDelayMillis = 0, maxAttempts = 5) {
+                attempts++
+                if (attempts <= 5) error("temporary database outage")
+                "recovered"
+            }
+        }
+
+        assertEquals("recovered", result)
+        assertEquals(6, attempts)
+    }
+
+    @Test
+    fun collectorRetryDoesNotRetryProtocolConflicts() = runTest {
+        var attempts = 0
+
+        assertFailsWith<IllegalArgumentException> {
+            retryIncomingImagePersistenceWhileActive(retryDelayMillis = 0, isActive = { true }) {
+                retryIncomingImagePersistence(retryDelayMillis = 0) {
+                    attempts++
+                    throw IllegalArgumentException("conflicting transfer metadata")
+                }
+            }
+        }
+
+        assertEquals(1, attempts)
+    }
+
 }
