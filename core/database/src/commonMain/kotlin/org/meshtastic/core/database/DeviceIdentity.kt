@@ -18,17 +18,17 @@ package org.meshtastic.core.database
 
 import org.meshtastic.core.database.entity.MyNodeEntity
 
-/** Ingestion hex-encodes the 16-byte `device_id`; require that shape so lossy legacy values can't be compared. */
-private val HEX_DEVICE_ID = Regex("[0-9a-fA-F]{16,64}")
+/** Current ingestion emits exactly 32 hex characters for a non-zero 16-byte hardware ID. */
+private val HEX_DEVICE_ID = Regex("[0-9a-fA-F]{32}")
 
 /**
  * A device id usable for hardware-identity comparison; null when absent, blank, the legacy placeholder, or not in the
  * hex form current ingestion produces (older app versions persisted a lossy utf8 decode of the raw bytes — those values
- * can collide across devices, so they are treated as absent rather than compared). The id is the factory-burned silicon
+ * can collide across devices, so they are treated as absent rather than compared), or entirely zeroed. The id is the factory-burned silicon
  * identifier from `MyNodeInfo.device_id` — stable across firmware upgrades, erases, and key changes — but not reported
  * by all hardware (e.g. classic ESP32) and deliberately zeroed for unauthenticated clients in lockdown mode, so callers
  * must always tolerate null.
  */
 internal fun validDeviceIdOrNull(id: String?): String? = id?.takeIf {
-    it != MyNodeEntity.DEVICE_ID_UNKNOWN && it.matches(HEX_DEVICE_ID)
+    it != MyNodeEntity.DEVICE_ID_UNKNOWN && it.matches(HEX_DEVICE_ID) && it.any { char -> char != '0' }
 }

@@ -21,6 +21,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import kotlinx.atomicfu.atomic
+import okio.ByteString
 import org.meshtastic.core.common.util.safeCatching
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.repository.NodeManager
@@ -39,6 +40,15 @@ import org.meshtastic.sdk.ConfigBundle
 import org.meshtastic.sdk.RadioSessionEvent
 import org.meshtastic.core.model.MyNodeInfo as SharedMyNodeInfo
 import org.meshtastic.proto.MyNodeInfo as ProtoMyNodeInfo
+
+private const val TRUSTED_DEVICE_ID_LENGTH = 16
+
+/** Returns a stable identity only for the SDK's complete, non-zero 16-byte hardware ID. */
+private fun ByteString?.toTrustedDeviceIdHexOrNull(): String? {
+    val id = this ?: return null
+    if (id.size != TRUSTED_DEVICE_ID_LENGTH || (0 until id.size).all { id[it].toInt() == 0 }) return null
+    return id.hex()
+}
 
 @Suppress("TooManyFunctions")
 @SingleIn(AppScope::class)
@@ -192,7 +202,7 @@ class MeshConfigFlowManagerImpl(
 
     private fun publishMyNodeIdentity(myInfo: ProtoMyNodeInfo, session: RadioSessionContext) {
         // The hardware device ID is raw bytes. Hex preserves it for database association.
-        val deviceId = myInfo.device_id.hex().takeIf { it.isNotBlank() }
+        val deviceId = myInfo.device_id.toTrustedDeviceIdHexOrNull()
         nodeManager.setMyDeviceId(deviceId)
         nodeManager.setMyNodeNum(myInfo.my_node_num)
         nodeManager.publishConnectionIdentity(
@@ -238,8 +248,8 @@ class MeshConfigFlowManagerImpl(
                 firmwareVersion = metadata?.firmware_version?.takeIf { it.isNotBlank() },
                 minAppVersion = min_app_version,
                 hasWifi = metadata?.hasWifi == true,
-                // Hex, not utf8: device_id is raw hardware bytes (see setMyDeviceId above).
-                deviceId = device_id.hex().ifEmpty { null },
+                // Only a complete, non-zero 16-byte hardware ID is suitable for persistent device identity.
+                deviceId = device_id.toTrustedDeviceIdHexOrNull(),
                 pioEnv = pio_env.ifEmpty { null },
             )
         }

@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import org.meshtastic.core.repository.NodeManager
 import org.meshtastic.core.repository.NodeRepository
 import org.meshtastic.core.repository.NotificationPrefs
@@ -77,7 +77,7 @@ class MeshConfigFlowManagerImplTest {
             .also { wb ->
                 wb.my_node_num = myNodeNum
                 wb.min_app_version = 30000
-                wb.device_id = "test-device".encodeUtf8()
+                wb.device_id = ByteArray(16) { (it + 1).toByte() }.toByteString()
                 wb.pio_env = ""
             }
             .build()
@@ -145,6 +145,40 @@ class MeshConfigFlowManagerImplTest {
         verify { notificationPrefs.applyEventFirmwareNodeEventDefault(false) }
         verifySuspend { nodeRepository.insertMetadata(myNodeNum, metadata) }
         verify { nodeManager.setNodeDbReady(true) }
+    }
+
+    @Test
+    fun `snapshot rejects zeroed hardware identity`() = testScope.runTest {
+        val zeroedInfo = protoMyNodeInfo.newBuilder().also { it.device_id = ByteArray(16).toByteString() }.build()
+
+        assertTrue(manager.installRadioSnapshot(activeSession, snapshot(myInfo = zeroedInfo)))
+
+        verify { nodeManager.setMyDeviceId(null) }
+        verify {
+            nodeManager.publishConnectionIdentity(
+                sessionGeneration = activeSession.generation,
+                address = activeSession.address,
+                nodeNum = myNodeNum,
+                deviceId = null,
+            )
+        }
+    }
+
+    @Test
+    fun `snapshot rejects hardware identity with wrong byte length`() = testScope.runTest {
+        val shortInfo = protoMyNodeInfo.newBuilder().also { it.device_id = byteArrayOf(1, 2, 3).toByteString() }.build()
+
+        assertTrue(manager.installRadioSnapshot(activeSession, snapshot(myInfo = shortInfo)))
+
+        verify { nodeManager.setMyDeviceId(null) }
+        verify {
+            nodeManager.publishConnectionIdentity(
+                sessionGeneration = activeSession.generation,
+                address = activeSession.address,
+                nodeNum = myNodeNum,
+                deviceId = null,
+            )
+        }
     }
 
     @Test

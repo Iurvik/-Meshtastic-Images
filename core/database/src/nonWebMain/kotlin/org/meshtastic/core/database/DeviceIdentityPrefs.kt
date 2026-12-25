@@ -30,8 +30,8 @@ internal fun nodeDbPrefKey(nodeNum: Int): Preferences.Key<String> =
     stringPreferencesKey("${DatabaseConstants.NODE_DB_FOR_PREFIX}$nodeNum")
 
 /**
- * Datastore key mapping a factory-burned device id to its canonical DB. The id is hex-encoded: it originates as raw
- * hardware bytes decoded lossily into a string, so normalize to printable key material.
+ * Datastore key mapping a validated 16-byte hardware ID (represented as 32 hex characters) to its canonical DB.
+ * Hex-encode the printable ID again so the preference key contains only safe key characters.
  */
 internal fun deviceDbPrefKey(deviceId: String): Preferences.Key<String> =
     stringPreferencesKey("${DatabaseConstants.DEVICE_DB_FOR_PREFIX}${deviceId.encodeUtf8().hex()}")

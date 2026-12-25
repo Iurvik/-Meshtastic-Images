@@ -38,8 +38,12 @@ class DeviceIdentityTest {
         // Legacy app versions persisted a lossy utf8 decode of the raw bytes — such values can
         // collide across devices and must be treated as absent, not compared.
         assertNull(validDeviceIdOrNull("��legacy id"))
-        assertNull(validDeviceIdOrNull("abcdef")) // too short to be a real 16-byte id
+        assertNull(validDeviceIdOrNull("abcdef")) // not a 16-byte id
+        assertNull(validDeviceIdOrNull("a1b2c3d4e5f60718")) // 8 bytes
+        assertNull(validDeviceIdOrNull("a1b2c3d4e5f60718a9b0c1d2e3f4051600")) // 17 bytes
+        assertNull(validDeviceIdOrNull("0".repeat(32))) // lockdown/unknown identity
         val hexId = "a1b2c3d4e5f60718a9b0c1d2e3f40516"
         assertEquals(hexId, validDeviceIdOrNull(hexId))
+        assertEquals(hexId.uppercase(), validDeviceIdOrNull(hexId.uppercase()))
     }
 }
