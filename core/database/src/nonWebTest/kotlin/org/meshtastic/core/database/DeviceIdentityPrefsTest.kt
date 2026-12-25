@@ -28,20 +28,22 @@ import kotlin.test.assertTrue
  * `commonTest` for the portable [validDeviceIdOrNull] coverage.
  */
 class DeviceIdentityPrefsTest {
+    private val deviceA = "00000000000000000000000000000001"
+    private val deviceB = "00000000000000000000000000000002"
 
     @Test
     fun deviceKeyIsDeterministicAndDistinctPerDevice() {
-        assertEquals(deviceDbPrefKey("hw-A"), deviceDbPrefKey("hw-A"))
-        assertTrue(deviceDbPrefKey("hw-A") != deviceDbPrefKey("hw-B"))
-        // Raw device-id bytes decode lossily to strings; the key must stay printable regardless.
-        val keyName = deviceDbPrefKey("� id").name
+        assertEquals(deviceDbPrefKey(deviceA), deviceDbPrefKey(deviceA))
+        assertTrue(deviceDbPrefKey(deviceA) != deviceDbPrefKey(deviceB))
+        // The validated hexadecimal ID is encoded again so the preference key stays printable.
+        val keyName = deviceDbPrefKey(deviceA).name
         assertTrue(keyName.startsWith(DatabaseConstants.DEVICE_DB_FOR_PREFIX))
         assertTrue(keyName.drop(DatabaseConstants.DEVICE_DB_FOR_PREFIX.length).all { it.isLetterOrDigit() })
     }
 
     @Test
     fun deviceClaimIsPreferredOverNodeClaim() {
-        val deviceKey = deviceDbPrefKey("hw-A")
+        val deviceKey = deviceDbPrefKey(deviceA)
         val nodeKey = nodeDbPrefKey(100)
         val prefs = preferencesOf(deviceKey to "db_device", nodeKey to "db_node")
         assertEquals("db_device", resolveDbClaim(prefs, deviceKey, nodeKey))
@@ -49,7 +51,7 @@ class DeviceIdentityPrefsTest {
 
     @Test
     fun nodeClaimIsTheFallback() {
-        val deviceKey = deviceDbPrefKey("hw-A")
+        val deviceKey = deviceDbPrefKey(deviceA)
         val nodeKey = nodeDbPrefKey(100)
         val legacyOnly = preferencesOf(nodeKey to "db_node")
         // Device id available but only a legacy nodeNum claim exists (pre-device-id install).
@@ -60,7 +62,7 @@ class DeviceIdentityPrefsTest {
 
     @Test
     fun renumberedDeviceStillResolvesItsClaimViaDeviceKey() {
-        val deviceKey = deviceDbPrefKey("hw-A")
+        val deviceKey = deviceDbPrefKey(deviceA)
         // Claims written before a firmware 2.8 renumber: device key + OLD node num key.
         val prefs = preferencesOf(deviceKey to "db_claimed", nodeDbPrefKey(100) to "db_claimed")
         // After the renumber the node key is new and unclaimed — the device key still resolves.
@@ -69,6 +71,6 @@ class DeviceIdentityPrefsTest {
 
     @Test
     fun unclaimedDeviceResolvesNothing() {
-        assertNull(resolveDbClaim(preferencesOf(), deviceDbPrefKey("hw-A"), nodeDbPrefKey(100)))
+        assertNull(resolveDbClaim(preferencesOf(), deviceDbPrefKey(deviceA), nodeDbPrefKey(100)))
     }
 }
