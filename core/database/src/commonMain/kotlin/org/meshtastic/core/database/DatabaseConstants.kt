@@ -70,6 +70,10 @@ object DatabaseConstants {
 
 fun shortSha1(s: String): String = s.encodeUtf8().sha1().hex().take(DatabaseConstants.DB_NAME_HASH_LEN)
 
+/** Stable per-radio database name used when a transport address or node number may have been reused. */
+fun buildDeviceDbName(deviceId: String): String =
+    "${DatabaseConstants.DB_PREFIX}_${shortSha1("device:$deviceId")}"
+
 fun buildDbName(address: String?): String {
     val normalized = normalizeAddress(address)
     // No-device sentinels must resolve to the canonical DEFAULT_DB_NAME file, not be hashed into a

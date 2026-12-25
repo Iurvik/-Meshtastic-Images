@@ -64,6 +64,64 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         assertNull(prefs[stringPreferencesKey("addr_db_for:ADDRB")])
     }
 
+    @Test
+    fun reusedAddressAndNodeNumberCannotMixDifferentHardwareIdentities() = runTest(testDispatcher) {
+        val address = "reused-radio-address"
+        manager.switchActiveDatabase(address)
+        val previousDeviceDb = manager.currentDb.value
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        val oldDeviceClaimKey = stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")
+        val oldDeviceDbName = assertNotNull(armableDs.data.first()[oldDeviceClaimKey])
+
+        // Model a persisted cross-transport alias left behind for the old physical radio.
+        armableDs.edit { it[stringPreferencesKey("addr_db_for:REUSED-RADIO-ADDRESS")] = oldDeviceDbName }
+        var mergeAttempted = false
+        manager.beforeMerge = { _, _, _ -> mergeAttempted = true }
+
+        // The replacement reuses both the transport address and node number, but has a different factory identity.
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "cafebabecafebabe")
+
+        val newDeviceDbName = buildDeviceDbName("cafebabecafebabe")
+        val prefs = armableDs.data.first()
+        assertEquals(newDeviceDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabe")}")])
+        assertEquals(newDeviceDbName, prefs[stringPreferencesKey("node_db_for:123")])
+        assertEquals(newDeviceDbName, prefs[stringPreferencesKey("addr_db_for:REUSED-RADIO-ADDRESS")])
+        assertEquals(oldDeviceDbName, prefs[oldDeviceClaimKey], "the previous device claim must remain intact")
+        assertTrue(manager.currentDb.value !== previousDeviceDb, "the replacement must receive a separate database")
+        assertFalse(mergeAttempted, "unrelated device databases must never be merged")
+        assertFalse(previousDeviceDb in manager.closedDatabases, "the previous device database must remain available")
+    }
+
+    @Test
+    fun staleAddressAliasCannotMergeIntoAnotherKnownHardwareIdentity() = runTest(testDispatcher) {
+        val knownDeviceId = "cafebabecafebabe"
+        manager.switchActiveDatabase("known-device-transport")
+        manager.associateCurrentDevice(nodeNum = 456, deviceId = knownDeviceId)
+        val knownDbName = assertNotNull(
+            armableDs.data.first()[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabe")}")],
+        )
+
+        manager.switchActiveDatabase("reused-radio-address")
+        val previousRadioDb = manager.currentDb.value
+        manager.associateCurrentDevice(nodeNum = 789, deviceId = "deadbeefdeadbeef")
+        val previousRadioDbName = assertNotNull(
+            armableDs.data.first()[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")],
+        )
+        armableDs.edit { it[stringPreferencesKey("addr_db_for:REUSED-RADIO-ADDRESS")] = previousRadioDbName }
+        var mergeAttempted = false
+        manager.beforeMerge = { _, _, _ -> mergeAttempted = true }
+
+        // The already-known radio reconnects through an address still aliased to a different physical device.
+        manager.associateCurrentDevice(nodeNum = 456, deviceId = knownDeviceId)
+
+        val prefs = armableDs.data.first()
+        assertEquals(knownDbName, prefs[stringPreferencesKey("addr_db_for:REUSED-RADIO-ADDRESS")])
+        assertEquals(knownDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabe")}")])
+        assertEquals(previousRadioDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")])
+        assertTrue(manager.currentDb.value !== previousRadioDb)
+        assertFalse(mergeAttempted, "a stale address alias is not permission to merge unrelated radios")
+    }
+
     // Association and recovery tests
 
     /**

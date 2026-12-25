@@ -944,7 +944,11 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
                 val deviceKey = validDeviceIdOrNull(deviceId)?.let(::deviceDbPrefKey)
                 val nodeKey = nodeDbPrefKey(nodeNum)
                 val prefs = datastore.data.first()
-                val claimed = resolveDbClaim(prefs, deviceKey, nodeKey)
+                // A valid hardware identity is authoritative. Never fall back to a node number when it is present:
+                // node numbers can be reused by a different radio after reset/replacement.
+                val claimed = if (deviceKey != null) prefs[deviceKey] else prefs[nodeKey]
+                val addressKey = addrDbKey(address)
+                val addressAliasPointsAtSource = prefs[addressKey] == sourceName
                 val localNodeNumKey = localNodeNumPrefKey(address)
                 if (prefs[localNodeNumKey] != nodeNum) {
                     datastore.edit {
@@ -957,6 +961,38 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
                     deviceKey?.let { key -> it[key] = dbName }
                     it[nodeKey] = dbName
                     ensureAssociationActive()
+                }
+
+                // A new hardware identity must not inherit the database selected by a reused transport address
+                // (or a reused node number). Give it a stable identity-derived database and leave the old DB intact.
+                // Likewise, an explicit address alias that points elsewhere is not evidence that two radios are the
+                // same device: switch to the identity claim without merging the aliased source into it.
+                val identityDatabaseName = deviceKey?.let { buildDeviceDbName(checkNotNull(deviceId)) }
+                if (deviceKey != null && (claimed == null || (claimed != sourceName && addressAliasPointsAtSource))) {
+                    val canonicalName = claimed ?: checkNotNull(identityDatabaseName)
+                    val canonicalDatabase =
+                        if (canonicalName == sourceName) {
+                            _currentDb.value
+                        } else {
+                            withContext(dispatchers.io) { getOrOpenDatabase(canonicalName) }
+                        }
+                    datastore.edit {
+                        ensureAssociationActive()
+                        deviceKey.let { key -> it[key] = canonicalName }
+                        it[nodeKey] = canonicalName
+                        it[addressKey] = canonicalName
+                        it[lastUsedKey(canonicalName)] = nowMillis
+                        ensureAssociationActive()
+                    }
+                    if (canonicalName != sourceName) {
+                        writerTrackerMutex.withLock {
+                            ensureAssociationActive()
+                            _currentDb.value = canonicalDatabase
+                            currentDbName = canonicalName
+                        }
+                    }
+                    Logger.i { "Bound ${anonymizeAddress(address)} to hardware identity database ${anonymizeDbName(canonicalName)} without merging the previous address database" }
+                    return@withLock
                 }
 
                 when {
