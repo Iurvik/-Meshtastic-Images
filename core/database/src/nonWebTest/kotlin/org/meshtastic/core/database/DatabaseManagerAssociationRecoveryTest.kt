@@ -167,6 +167,34 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         assertFalse(mergeAttempted, "a primary address owned by another device must never trigger a merge")
     }
 
+    @Test
+    fun unidentifiedRadioCannotClaimDatabaseOwnedByKnownHardware() = runTest(testDispatcher) {
+        val reusedAddress = "reused-primary-radio-address"
+        val knownDeviceId = "deadbeefdeadbeef"
+        val knownDeviceKey = stringPreferencesKey("device_db_for:${deviceKeyHex(knownDeviceId)}")
+        val anonymousNodeKey = stringPreferencesKey("node_db_for:456")
+        val addressAliasKey = stringPreferencesKey("addr_db_for:REUSED-PRIMARY-RADIO-ADDRESS")
+
+        manager.switchActiveDatabase(reusedAddress)
+        val knownDatabase = manager.currentDb.value
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = knownDeviceId)
+        val knownDbName = assertNotNull(armableDs.data.first()[knownDeviceKey])
+
+        // A later radio at the reused primary address exposes no usable hardware ID and has no node claim.
+        manager.switchActiveDatabase(reusedAddress)
+        var mergeAttempted = false
+        manager.beforeMerge = { _, _, _ -> mergeAttempted = true }
+
+        manager.associateCurrentDevice(nodeNum = 456, deviceId = null)
+
+        val prefs = armableDs.data.first()
+        assertEquals(knownDbName, prefs[knownDeviceKey], "the known hardware claim must remain intact")
+        assertNull(prefs[anonymousNodeKey], "an unidentified radio must not claim another device's database")
+        assertNull(prefs[addressAliasKey], "an unidentified radio must not publish an alias to the owned database")
+        assertTrue(manager.currentDb.value === knownDatabase)
+        assertFalse(mergeAttempted, "an unidentified radio must not merge into a database owned by known hardware")
+    }
+
     // Association and recovery tests
 
     /**
