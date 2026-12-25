@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.database.entity.ImageTransferRecoveryRequestEntity
 
 private const val MAX_INCOMPLETE_INCOMING_TRANSFERS = 32
 private const val MAX_INCOMPLETE_INCOMING_TRANSFERS_PER_SENDER = 4
@@ -192,58 +193,78 @@ interface ImageTransferDao {
     ): Int
 
     /**
-     * Atomically unions requested fragments within a recovery round and returns only newly requested bits.
-     * A newer round starts a fresh mask; duplicate or older requests return zero.
+     * Claims requested fragments independently for each receiver. Recovery rounds are local to a receiver;
+     * sharing a single round on image_transfer would let one peer suppress another peer's delayed request.
      */
     @Transaction
     suspend fun claimRecoveryFragments(
         senderNode: Long,
         imageId: Long,
+        requesterNode: Long,
         round: Int,
         requestedMask: Int,
         updatedAt: Long,
     ): Int {
         val transfer = getTransfer(senderNode, imageId) ?: return 0
-        if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
-            round < transfer.recoveryRound
-        ) return 0
+        if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS) return 0
 
-        val previousMask = if (round == transfer.recoveryRound) transfer.requestedMask else 0
+        val previous = getRecoveryRequest(senderNode, imageId, requesterNode)
+        if (previous != null && round < previous.round) return 0
+        val previousMask = if (previous?.round == round) previous.requestedMask else 0
         val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
             mask or (1 shl fragment.fragmentIndex)
         }
-        // Never consume a recovery bit unless its original fragment is still durably available.
-        // A later request in the same round can then claim it if storage is repaired/restored.
         val newMask = requestedMask and previousMask.inv() and availableMask
         if (newMask == 0) return 0
 
-        updateTransfer(
-            transfer.copy(
-                recoveryRound = round,
-                requestedMask = previousMask or newMask,
-                updatedAt = maxOf(transfer.updatedAt, updatedAt),
-            ),
+        val next = ImageTransferRecoveryRequestEntity(
+            senderNode = senderNode,
+            imageId = imageId,
+            requesterNode = requesterNode,
+            round = round,
+            requestedMask = previousMask or newMask,
+            updatedAt = maxOf(previous?.updatedAt ?: updatedAt, updatedAt),
         )
+        if (previous == null) insertRecoveryRequestIgnore(next) else updateRecoveryRequest(next)
         return newMask
     }
 
-    /**
-     * Releases only the unsent bits from an outgoing recovery batch.
-     * The round predicate prevents a stale interrupted batch from clearing requests in a newer round.
-     */
     @Query(
-        "UPDATE image_transfer SET requested_mask = requested_mask & ~:releasedMask, updated_at = :updatedAt " +
-            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 1 " +
-            "AND state = :inProgressState AND recovery_round = :round AND (requested_mask & :releasedMask) != 0",
+        "SELECT * FROM image_transfer_recovery_request " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND requester_node = :requesterNode LIMIT 1",
     )
+    suspend fun getRecoveryRequest(
+        senderNode: Long,
+        imageId: Long,
+        requesterNode: Long,
+    ): ImageTransferRecoveryRequestEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRecoveryRequestIgnore(request: ImageTransferRecoveryRequestEntity): Long
+
+    @Update
+    suspend fun updateRecoveryRequest(request: ImageTransferRecoveryRequestEntity)
+
+    /** Releases only unsent bits for the exact receiver and recovery round. */
+    @Transaction
     suspend fun releaseRecoveryFragments(
         senderNode: Long,
         imageId: Long,
+        requesterNode: Long,
         round: Int,
         releasedMask: Int,
         updatedAt: Long,
-        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
-    ): Int
+    ): Int {
+        val previous = getRecoveryRequest(senderNode, imageId, requesterNode) ?: return 0
+        if (previous.round != round || previous.requestedMask and releasedMask == 0) return 0
+        updateRecoveryRequest(
+            previous.copy(
+                requestedMask = previous.requestedMask and releasedMask.inv(),
+                updatedAt = maxOf(previous.updatedAt, updatedAt),
+            ),
+        )
+        return 1
+    }
 
     /** Atomically claims the next recovery round for an active incoming transfer. */
     @Query(

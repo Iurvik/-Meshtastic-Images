@@ -454,15 +454,47 @@ abstract class CommonImageTransferDaoTest {
             )
         })
 
-        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 1, 0b0010, 20L))
-        assertEquals(0b1000, dao.claimRecoveryFragments(123L, 456L, 1, 0b1010, 21L))
-        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 1, 0b0010, 22L))
-        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 0, 0b0001, 23L))
-        assertEquals(0b0100, dao.claimRecoveryFragments(123L, 456L, 2, 0b0100, 24L))
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 900L, 1, 0b0010, 20L))
+        assertEquals(0b1000, dao.claimRecoveryFragments(123L, 456L, 900L, 1, 0b1010, 21L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 900L, 1, 0b0010, 22L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 900L, 0, 0b0001, 23L))
+        assertEquals(0b0100, dao.claimRecoveryFragments(123L, 456L, 900L, 2, 0b0100, 24L))
 
         val saved = requireNotNull(dao.getTransfer(123L, 456L))
-        assertEquals(2, saved.recoveryRound)
-        assertEquals(0b0100, saved.requestedMask)
+        assertEquals(2, dao.getRecoveryRequest(123L, 456L, 900L)?.round)
+        assertEquals(0b0100, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
+    }
+
+    @Test
+    fun recoveryRoundsAreIndependentForDifferentRequestingPeers() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 4, encodedSize = 12,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+        dao.insertFragmentsIgnore((0 until 4).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            )
+        })
+
+        // Peer A has advanced; peer B's first recovery round must still be accepted.
+        assertEquals(0b0100, dao.claimRecoveryFragments(123L, 456L, 700L, 3, 0b0100, 20L))
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 21L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 22L))
+        assertEquals(0b0001, dao.claimRecoveryFragments(123L, 456L, 800L, 2, 0b0011, 23L))
+
+        // Rolling back peer B's unsent suffix must not clear peer A's reservation.
+        assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 800L, 2, 0b0001, 24L))
+        assertEquals(0b0100, dao.getRecoveryRequest(123L, 456L, 700L)?.requestedMask)
+        assertEquals(0b0010, dao.getRecoveryRequest(123L, 456L, 800L)?.requestedMask)
     }
 
     @Test
@@ -486,14 +518,14 @@ abstract class CommonImageTransferDaoTest {
         })
 
         val claimedMasks = listOf(0b0001, 0b0010, 0b0100, 0b1000).mapIndexed { index, mask ->
-            async { dao.claimRecoveryFragments(123L, 456L, 1, mask, 20L + index) }
+            async { dao.claimRecoveryFragments(123L, 456L, 900L, 1, mask, 20L + index) }
         }.awaitAll()
 
         assertEquals(0b1111, claimedMasks.reduce { left, right -> left or right })
         assertEquals(4, claimedMasks.sumOf { it.countOneBits() })
         val saved = requireNotNull(dao.getTransfer(123L, 456L))
-        assertEquals(1, saved.recoveryRound)
-        assertEquals(0b1111, saved.requestedMask)
+        assertEquals(1, dao.getRecoveryRequest(123L, 456L, 900L)?.round)
+        assertEquals(0b1111, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
     }
 
     @Test
@@ -516,8 +548,8 @@ abstract class CommonImageTransferDaoTest {
             ),
         )
 
-        assertEquals(0b01, dao.claimRecoveryFragments(123L, 456L, 1, 0b11, 20L))
-        assertEquals(0b01, dao.getTransfer(123L, 456L)?.requestedMask)
+        assertEquals(0b01, dao.claimRecoveryFragments(123L, 456L, 900L, 1, 0b11, 20L))
+        assertEquals(0b01, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
         dao.insertFragmentIgnore(
             ImageTransferFragmentEntity(
                 senderNode = 123L, imageId = 456L, fragmentIndex = 1,
@@ -526,8 +558,8 @@ abstract class CommonImageTransferDaoTest {
             ),
         )
 
-        assertEquals(0b10, dao.claimRecoveryFragments(123L, 456L, 1, 0b11, 22L))
-        assertEquals(0b11, dao.getTransfer(123L, 456L)?.requestedMask)
+        assertEquals(0b10, dao.claimRecoveryFragments(123L, 456L, 900L, 1, 0b11, 22L))
+        assertEquals(0b11, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
     }
 
     @Test
@@ -552,17 +584,18 @@ abstract class CommonImageTransferDaoTest {
         }
         dao.insertFragmentsIgnore(originalFragments)
 
-        assertEquals(0b1111, dao.claimRecoveryFragments(123L, 456L, 1, 0b1111, 20L))
+        assertEquals(0b1111, dao.claimRecoveryFragments(123L, 456L, 900L, 1, 0b1111, 20L))
         // Fragment zero reached dispatch; the remaining three were interrupted before dispatch.
-        assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 1, 0b1110, 21L))
-        assertEquals(0b0001, dao.getTransfer(123L, 456L)?.requestedMask)
+        assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 900L, 1, 0b1110, 21L))
+        assertEquals(0b0001, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
 
         // A replacement sender session reconstructs its work exclusively from durable Room state.
         val resumedTransfer = requireNotNull(dao.getTransfer(123L, 456L))
+        val resumedRequest = requireNotNull(dao.getRecoveryRequest(123L, 456L, 900L))
         val resumedFragments = dao.getFragments(123L, 456L)
         assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, resumedTransfer.state)
-        assertEquals(1, resumedTransfer.recoveryRound)
-        assertEquals(0b0001, resumedTransfer.requestedMask)
+        assertEquals(1, resumedRequest.round)
+        assertEquals(0b0001, resumedRequest.requestedMask)
         assertEquals((0 until 4).toList(), resumedFragments.map { it.fragmentIndex })
         assertEquals(
             originalFragments.map { it.fragmentData.toList() },
@@ -573,17 +606,18 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(0b1110, dao.claimRecoveryFragments(
             resumedTransfer.senderNode,
             resumedTransfer.imageId,
-            resumedTransfer.recoveryRound,
+            900L,
+            resumedRequest.round,
             0b1111,
             22L,
         ))
-        assertEquals(0b1111, dao.getTransfer(123L, 456L)?.requestedMask)
+        assertEquals(0b1111, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
 
         // A later round owns a new mask; delayed cleanup from round one cannot clear it.
-        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 2, 0b0010, 23L))
-        assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 1, 0b1111, 24L))
-        assertEquals(0b0010, dao.getTransfer(123L, 456L)?.requestedMask)
-        assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 900L, 2, 0b0010, 23L))
+        assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 900L, 1, 0b1111, 24L))
+        assertEquals(0b0010, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
+        assertEquals(2, dao.getRecoveryRequest(123L, 456L, 900L)?.round)
     }
 
     @Test

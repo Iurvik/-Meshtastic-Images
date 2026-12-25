@@ -162,7 +162,7 @@ class ImageTransferPacketHandlerImpl(
         val address = session.address
         val payload = packet.decoded?.payload?.toByteArray() ?: return
         if (payload.isRecoveryRequestEnvelope()) {
-            handleRecoveryRequest(payload, address)
+            handleRecoveryRequest(payload, address, packet.from.toLong() and UINT32_MAX)
             return
         }
         if (!payload.isImageFragmentEnvelope()) return
@@ -582,7 +582,7 @@ class ImageTransferPacketHandlerImpl(
     }
 
     /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
-    private suspend fun handleRecoveryRequest(payload: ByteArray, address: String) {
+    private suspend fun handleRecoveryRequest(payload: ByteArray, address: String, requesterNode: Long) {
         val request = try {
             ImageTransferProtocol.decodeRecoveryRequest(payload)
         } catch (exception: IllegalArgumentException) {
@@ -618,6 +618,7 @@ class ImageTransferPacketHandlerImpl(
                 db.imageTransferDao().claimRecoveryFragments(
                     senderNode = senderNode,
                     imageId = request.imageId,
+                    requesterNode = requesterNode,
                     round = request.round,
                     requestedMask = request.missingMask,
                     updatedAt = nowMillis,
@@ -724,7 +725,7 @@ class ImageTransferPacketHandlerImpl(
                 }
             }
         } finally {
-            releaseRecoveryFragments(address, senderNode, request.imageId, request.round, unsentMask)
+            releaseRecoveryFragments(address, senderNode, request.imageId, requesterNode, request.round, unsentMask)
         }
     }
 
@@ -733,6 +734,7 @@ class ImageTransferPacketHandlerImpl(
         address: String,
         senderNode: Long,
         imageId: Long,
+        requesterNode: Long,
         round: Int,
         unsentMask: Int,
     ) {
@@ -743,6 +745,7 @@ class ImageTransferPacketHandlerImpl(
                     db.imageTransferDao().releaseRecoveryFragments(
                         senderNode = senderNode,
                         imageId = imageId,
+                        requesterNode = requesterNode,
                         round = round,
                         releasedMask = unsentMask,
                         updatedAt = nowMillis,

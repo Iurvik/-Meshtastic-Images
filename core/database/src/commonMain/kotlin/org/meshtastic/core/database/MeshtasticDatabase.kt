@@ -58,6 +58,7 @@ import org.meshtastic.core.database.entity.FirmwareReleaseEntity
 import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
+import org.meshtastic.core.database.entity.ImageTransferRecoveryRequestEntity
 import org.meshtastic.core.database.entity.MaintenanceUf2CacheEntity
 import org.meshtastic.core.database.entity.MergeMarkerEntity
 import org.meshtastic.core.database.entity.MeshLog
@@ -103,6 +104,7 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         ImageMessageEntity::class,
         ImageTransferEntity::class,
         ImageTransferFragmentEntity::class,
+        ImageTransferRecoveryRequestEntity::class,
     ],
     autoMigrations =
     [
@@ -174,8 +176,9 @@ import org.meshtastic.core.database.entity.TracerouteNodePositionEntity
         AutoMigration(from = 68, to = 69),
         AutoMigration(from = 69, to = 70, spec = AutoMigration69to70::class),
         AutoMigration(from = 70, to = 71),
+        AutoMigration(from = 71, to = 72),
     ],
-    version = 71,
+    version = 72,
     exportSchema = true,
 )
 @androidx.room3.ConstructedBy(MeshtasticDatabaseConstructor::class)
