@@ -411,7 +411,7 @@ class ImageTransferPacketHandlerImpl(
                     round = current.recoveryRound + 1,
                 )
                 val observedMask = observedRecoveryRequests.value[observationKey]
-                    ?.takeIf { nowMillis - it.observedAt <= RECOVERY_OBSERVATION_RETENTION_MILLIS }
+                    ?.takeIf { isRecoveryObservationFresh(it, nowMillis, RECOVERY_OBSERVATION_RETENTION_MILLIS) }
                     ?.missingMask ?: 0
                 val missingMask = remainingRecoveryMask(locallyMissingMask, observedMask, current.fragmentCount)
                 // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.

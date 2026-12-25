@@ -97,6 +97,16 @@ class ImageTransferRecoveryTest {
     }
 
     @Test
+    fun futureDatedRecoveryObservationIsNotFreshAfterClockRegression() {
+        val future = ImageTransferPacketHandlerImpl.RecoveryObservation(missingMask = 0b0010, observedAt = 200L)
+        val current = ImageTransferPacketHandlerImpl.RecoveryObservation(missingMask = 0b0001, observedAt = 100L)
+
+        assertEquals(false, isRecoveryObservationFresh(future, nowMillis = 100L, retentionMillis = 60L))
+        assertEquals(true, isRecoveryObservationFresh(current, nowMillis = 160L, retentionMillis = 60L))
+        assertEquals(false, isRecoveryObservationFresh(current, nowMillis = 161L, retentionMillis = 60L))
+    }
+
+    @Test
     fun recoveryObservationsAreBoundedAndKeepNewestEntries() {
         fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
             address = "radio-A",
