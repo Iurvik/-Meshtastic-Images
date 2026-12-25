@@ -936,6 +936,18 @@ internal fun imageMissingFragmentMask(fragmentCount: Int, receivedIndices: List<
     return ((1 shl fragmentCount) - 1) and receivedMask.inv()
 }
 
+/** Rejects future-dated observations after a wall-clock regression as well as expired ones. */
+internal fun isRecoveryObservationFresh(
+    observation: ImageTransferPacketHandlerImpl.RecoveryObservation,
+    nowMillis: Long,
+    retentionMillis: Long,
+): Boolean {
+    require(retentionMillis >= 0)
+    if (nowMillis < observation.observedAt) return false
+    val ageMillis = nowMillis - observation.observedAt
+    return ageMillis >= 0 && ageMillis <= retentionMillis
+}
+
 /** Removes fragments already requested by another receiver in the same recovery round. */
 internal fun remainingRecoveryMask(localMissingMask: Int, observedMask: Int, fragmentCount: Int): Int {
     require(fragmentCount in 1..ImageTransferProtocol.MAX_FRAGMENT_COUNT)
