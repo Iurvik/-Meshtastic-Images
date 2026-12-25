@@ -796,7 +796,21 @@ class ImageTransferPacketHandlerImpl(
             observedAt = observedAt,
         ))
         return if (updated.size <= maxEntries) updated
-        else updated.entries.sortedBy { it.value.observedAt }.takeLast(maxEntries).associate { it.toPair() }
+        else {
+            updated.entries
+                .sortedWith(
+                    compareBy<Map.Entry<ImageTransferPacketHandlerImpl.RecoveryObservationKey, ImageTransferPacketHandlerImpl.RecoveryObservation>> {
+                        it.value.observedAt
+                    }.thenBy { it.key.address }
+                        .thenBy { it.key.senderNode }
+                        .thenBy { it.key.imageId }
+                        .thenBy { it.key.imageCrc32 }
+                        .thenBy { it.key.fragmentCount }
+                        .thenBy { it.key.round },
+                )
+                .takeLast(maxEntries)
+                .associate { it.toPair() }
+        }
     }
 
     private fun ByteArray.isRecoveryRequestEnvelope(): Boolean =

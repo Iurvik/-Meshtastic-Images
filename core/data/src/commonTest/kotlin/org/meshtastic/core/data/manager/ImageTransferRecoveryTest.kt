@@ -130,6 +130,37 @@ class ImageTransferRecoveryTest {
     }
 
     @Test
+    fun recoveryObservationTrimmingIsDeterministicWhenTimestampsTie() {
+        fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
+            address = "radio-A",
+            senderNode = 123L,
+            imageId = imageId,
+            imageCrc32 = 456L,
+            fragmentCount = 4,
+            round = 1,
+        )
+        val first = key(1)
+        val second = key(2)
+        val third = key(3)
+        val firstOrder = linkedMapOf(
+            third to ImageTransferPacketHandlerImpl.RecoveryObservation(4, 10L),
+            first to ImageTransferPacketHandlerImpl.RecoveryObservation(1, 10L),
+            second to ImageTransferPacketHandlerImpl.RecoveryObservation(2, 10L),
+        )
+        val reverseOrder = linkedMapOf(
+            second to ImageTransferPacketHandlerImpl.RecoveryObservation(2, 10L),
+            first to ImageTransferPacketHandlerImpl.RecoveryObservation(1, 10L),
+            third to ImageTransferPacketHandlerImpl.RecoveryObservation(4, 10L),
+        )
+
+        val firstResult = updateRecoveryObservations(firstOrder, key(4), 8, 10L, 60_000L, 2)
+        val reverseResult = updateRecoveryObservations(reverseOrder, key(4), 8, 10L, 60_000L, 2)
+
+        assertEquals(firstResult.keys, reverseResult.keys)
+        assertEquals(setOf(third, key(4)), firstResult.keys)
+    }
+
+    @Test
     fun recoveryObservationsDropExpiredAndFutureDatedEntries() {
         fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
             address = "radio-A",
