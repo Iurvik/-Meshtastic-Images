@@ -96,4 +96,78 @@ class ImageTransferRecoveryTest {
         assertEquals(setOf(firstArrival), scheduled)
     }
 
+    @Test
+    fun recoveryObservationsAreBoundedAndKeepNewestEntries() {
+        fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
+            address = "radio-A",
+            senderNode = 123L,
+            imageId = imageId,
+            imageCrc32 = 456L,
+            fragmentCount = 4,
+            round = 1,
+        )
+        val first = key(1)
+        val second = key(2)
+        val third = key(3)
+        val initial = mapOf(
+            first to ImageTransferPacketHandlerImpl.RecoveryObservation(1, 10L),
+            second to ImageTransferPacketHandlerImpl.RecoveryObservation(2, 20L),
+        )
+        val bounded = updateRecoveryObservations(initial, third, 4, 30L, 60_000L, 2)
+
+        assertEquals(2, bounded.size)
+        assertEquals(setOf(second, third), bounded.keys)
+    }
+
+    @Test
+    fun recoveryObservationsDropExpiredAndFutureDatedEntries() {
+        fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
+            address = "radio-A",
+            senderNode = 123L,
+            imageId = imageId,
+            imageCrc32 = 456L,
+            fragmentCount = 4,
+            round = 1,
+        )
+        val expired = key(1)
+        val future = key(2)
+        val fresh = key(3)
+        val result = updateRecoveryObservations(
+            previous = mapOf(
+                expired to ImageTransferPacketHandlerImpl.RecoveryObservation(1, 1L),
+                future to ImageTransferPacketHandlerImpl.RecoveryObservation(2, 200L),
+            ),
+            key = fresh,
+            missingMask = 4,
+            observedAt = 100L,
+            retentionMillis = 60L,
+            maxEntries = 10,
+        )
+
+        assertEquals(setOf(fresh), result.keys)
+    }
+
+    @Test
+    fun repeatedRecoveryObservationUnionsMasks() {
+        val key = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
+            address = "radio-A",
+            senderNode = 123L,
+            imageId = 456L,
+            imageCrc32 = 789L,
+            fragmentCount = 4,
+            round = 1,
+        )
+        val result = updateRecoveryObservations(
+            previous = mapOf(key to ImageTransferPacketHandlerImpl.RecoveryObservation(0b0001, 90L)),
+            key = key,
+            missingMask = 0b0100,
+            observedAt = 100L,
+            retentionMillis = 60_000L,
+            maxEntries = 10,
+        )
+
+        assertEquals(0b0101, result.getValue(key).missingMask)
+        assertEquals(100L, result.getValue(key).observedAt)
+    }
+
 }

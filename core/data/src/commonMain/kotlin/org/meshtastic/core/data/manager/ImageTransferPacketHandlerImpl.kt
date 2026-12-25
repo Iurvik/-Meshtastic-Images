@@ -749,14 +749,14 @@ class ImageTransferPacketHandlerImpl(
         )
         val observedAt = nowMillis
         observedRecoveryRequests.update { previous ->
-            val fresh = previous.filterValues {
-                observedAt - it.observedAt <= RECOVERY_OBSERVATION_RETENTION_MILLIS
-            }
-            val old = fresh[key]
-            fresh + (key to RecoveryObservation(
-                missingMask = (old?.missingMask ?: 0) or request.missingMask,
+            updateRecoveryObservations(
+                previous = previous,
+                key = key,
+                missingMask = request.missingMask,
                 observedAt = observedAt,
-            ))
+                retentionMillis = RECOVERY_OBSERVATION_RETENTION_MILLIS,
+                maxEntries = MAX_RECOVERY_OBSERVATIONS,
+            )
         }
     }
 
@@ -766,7 +766,7 @@ class ImageTransferPacketHandlerImpl(
         val imageId: Long,
     )
 
-    private data class RecoveryObservationKey(
+    internal data class RecoveryObservationKey(
         val address: String,
         val senderNode: Long,
         val imageId: Long,
@@ -775,7 +775,29 @@ class ImageTransferPacketHandlerImpl(
         val round: Int,
     )
 
-    private data class RecoveryObservation(val missingMask: Int, val observedAt: Long)
+    internal data class RecoveryObservation(val missingMask: Int, val observedAt: Long)
+
+    internal fun updateRecoveryObservations(
+        previous: Map<ImageTransferPacketHandlerImpl.RecoveryObservationKey, ImageTransferPacketHandlerImpl.RecoveryObservation>,
+        key: ImageTransferPacketHandlerImpl.RecoveryObservationKey,
+        missingMask: Int,
+        observedAt: Long,
+        retentionMillis: Long,
+        maxEntries: Int,
+    ): Map<ImageTransferPacketHandlerImpl.RecoveryObservationKey, ImageTransferPacketHandlerImpl.RecoveryObservation> {
+        require(retentionMillis >= 0)
+        require(maxEntries > 0)
+        val fresh = previous.filterValues {
+            observedAt >= it.observedAt && observedAt - it.observedAt <= retentionMillis
+        }
+        val old = fresh[key]
+        val updated = fresh + (key to ImageTransferPacketHandlerImpl.RecoveryObservation(
+            missingMask = (old?.missingMask ?: 0) or missingMask,
+            observedAt = observedAt,
+        ))
+        return if (updated.size <= maxEntries) updated
+        else updated.entries.sortedBy { it.value.observedAt }.takeLast(maxEntries).associate { it.toPair() }
+    }
 
     private fun ByteArray.isRecoveryRequestEnvelope(): Boolean =
         size >= 4 &&
@@ -801,6 +823,7 @@ class ImageTransferPacketHandlerImpl(
         const val MAX_RECOVERY_JITTER_MILLIS = 15_000L
         const val MAX_RECOVERY_ROUNDS = 3
         const val RECOVERY_OBSERVATION_RETENTION_MILLIS = 60_000L
+        const val MAX_RECOVERY_OBSERVATIONS = 256
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
     }
