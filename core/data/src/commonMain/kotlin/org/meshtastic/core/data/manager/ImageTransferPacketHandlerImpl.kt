@@ -377,7 +377,9 @@ class ImageTransferPacketHandlerImpl(
             if (scheduleKey in current) return
             if (scheduledIncomingRecoveries.compareAndSet(current, addIncomingRecoverySchedule(current, scheduleKey))) break
         }
+        var workerStarted = false
         val worker = sessionScope.handledLaunch(start = CoroutineStart.UNDISPATCHED) {
+            workerStarted = true
             // Keep this outside try so finally can compare against the last quiet-period observation.
             var quietObservedAt = observedAt
             try {
@@ -573,8 +575,10 @@ class ImageTransferPacketHandlerImpl(
                 }
             }
         }
-        // Also covers cancellation before the worker body starts; generation-scoped keys cannot block a reconnect.
-        worker.invokeOnCompletion { scheduledIncomingRecoveries.update { it - scheduleKey } }
+        // CoroutineStart.UNDISPATCHED makes this a fallback only if cancellation prevents the body from starting.
+        worker.invokeOnCompletion {
+            if (!workerStarted) scheduledIncomingRecoveries.update { it - scheduleKey }
+        }
     }
 
     /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
