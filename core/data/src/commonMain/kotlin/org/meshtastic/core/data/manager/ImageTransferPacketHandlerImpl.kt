@@ -78,7 +78,12 @@ class ImageTransferPacketHandlerImpl(
                 ) {
                     // Retry the whole emission if a bounded DB retry batch is exhausted. collectLatest
                     // cancels this work when either the session or its handshake identity changes.
-                    retryIncomingImagePersistenceWhileActive(isActive = { true }) {
+                    retryIncomingImagePersistenceWhileActive(
+                        isActive = {
+                            radioInterfaceService.activeSession.value == session &&
+                                radioInterfaceService.isSessionActive(session)
+                        },
+                    ) {
                         val incomplete = retryIncomingImagePersistence {
                             databaseProvider.withDbForAddress(session.address) { db ->
                                 db.imageTransferDao()
@@ -101,7 +106,12 @@ class ImageTransferPacketHandlerImpl(
                 if (session != null && radioInterfaceService.isSessionActive(session)) {
                     // A transient DB outage must not permanently kill this session's cleanup/recovery
                     // collector. A new session emission cancels this retry loop through collectLatest.
-                    retryIncomingImagePersistenceWhileActive(isActive = { true }) {
+                    retryIncomingImagePersistenceWhileActive(
+                        isActive = {
+                            radioInterfaceService.activeSession.value == session &&
+                                radioInterfaceService.isSessionActive(session)
+                        },
+                    ) {
                         val address = session.address
                         // Run one cleanup immediately, then keep it periodic for this radio session.
                         val cutoff = nowMillis - TRANSFER_RETENTION_MILLIS
