@@ -946,9 +946,18 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
                 val prefs = datastore.data.first()
                 // A valid hardware identity is authoritative. Never fall back to a node number when it is present:
                 // node numbers can be reused by a different radio after reset/replacement.
-                val claimed = if (deviceKey != null) prefs[deviceKey] else prefs[nodeKey]
+                val nodeClaim = prefs[nodeKey]
+                val claimed = if (deviceKey != null) prefs[deviceKey] else nodeClaim
                 val addressKey = addrDbKey(address)
                 val addressAliasPointsAtSource = prefs[addressKey] == sourceName
+                // A primary address may resolve directly to buildDbName(address), without an explicit alias.
+                // A different device's durable hardware claim is still proof that this source DB is not ours.
+                val sourceOwnedByAnotherDevice = prefs.asMap().any { (key, value) ->
+                    key.name.startsWith(DatabaseConstants.DEVICE_DB_FOR_PREFIX) &&
+                        key != deviceKey &&
+                        value == sourceName
+                }
+                val identityConflict = addressAliasPointsAtSource || sourceOwnedByAnotherDevice
                 val localNodeNumKey = localNodeNumPrefKey(address)
                 if (prefs[localNodeNumKey] != nodeNum) {
                     datastore.edit {
@@ -968,7 +977,13 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
                 // Likewise, an explicit address alias that points elsewhere is not evidence that two radios are the
                 // same device: switch to the identity claim without merging the aliased source into it.
                 val identityDatabaseName = deviceKey?.let { buildDeviceDbName(checkNotNull(deviceId)) }
-                if (deviceKey != null && (claimed == null || (claimed != sourceName && addressAliasPointsAtSource))) {
+                val mustUseIdentityDatabase =
+                    deviceKey != null &&
+                        (
+                            (claimed == null && (nodeClaim != null || identityConflict)) ||
+                                (claimed != null && claimed != sourceName && identityConflict)
+                            )
+                if (mustUseIdentityDatabase) {
                     val canonicalName = claimed ?: checkNotNull(identityDatabaseName)
                     val canonicalDatabase =
                         if (canonicalName == sourceName) {
