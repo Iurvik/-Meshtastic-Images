@@ -347,6 +347,14 @@ abstract class CommonImageTransferDaoTest {
 
         val late = first.copy(fragmentIndex = 1, fragmentData = byteArrayOf(4, 5, 6), updatedAt = 300L)
         assertEquals(0L, dao.saveTransferWithFragment(transfer.copy(updatedAt = 300L), late))
+        // Conflicting metadata on a late packet must not mutate an already terminal transfer.
+        assertEquals(
+            0L,
+            dao.saveTransferWithFragment(
+                transfer.copy(imageCrc32 = 999L, updatedAt = 400L),
+                late.copy(updatedAt = 400L),
+            ),
+        )
         assertEquals(1, dao.getFragments(123L, 456L).size)
         assertEquals(ImageTransferEntity.STATE_COMPLETE, dao.getTransfer(123L, 456L)?.state)
         assertEquals(200L, dao.getTransfer(123L, 456L)?.updatedAt)
