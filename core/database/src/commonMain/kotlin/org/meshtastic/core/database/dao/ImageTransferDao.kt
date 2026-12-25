@@ -212,14 +212,14 @@ interface ImageTransferDao {
         val latestRound = previousRequests.maxOfOrNull { it.round }
         if (latestRound != null && round < latestRound) return 0
 
-        // Reservations remain active across rounds. A later round may request only fragments
-        // that were never claimed by this requester; other peers have independent reservations.
-        val activeMask = previousRequests.fold(0) { mask, request -> mask or request.requestedMask }
+        // A reservation suppresses duplicates only within its own round. A later round must
+        // be able to retry fragments whose earlier dispatch may have been lost in the mesh.
         val currentRound = previousRequests.firstOrNull { it.round == round }
         val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
             mask or (1 shl fragment.fragmentIndex)
         }
-        val newMask = requestedMask and activeMask.inv() and availableMask
+        val alreadyClaimedInRound = currentRound?.requestedMask ?: 0
+        val newMask = requestedMask and alreadyClaimedInRound.inv() and availableMask
         if (newMask == 0) return 0
 
         val next = if (currentRound == null) {

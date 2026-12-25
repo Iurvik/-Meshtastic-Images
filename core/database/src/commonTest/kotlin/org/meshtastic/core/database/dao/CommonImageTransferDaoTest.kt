@@ -466,6 +466,41 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun dispatchedFragmentCanBeRequestedAgainInANewerRecoveryRound() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 2, encodedSize = 6,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+        dao.insertFragmentIgnore(
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = 1,
+                fragmentData = byteArrayOf(1, 2, 3), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            ),
+        )
+
+        // Round one was dispatched but its packet may have been lost after leaving this node.
+        assertEquals(0b10, dao.claimRecoveryFragments(123L, 456L, 900L, 1, 0b10, 20L))
+        // The same fragment is eligible again in round two, but not twice within round two.
+        assertEquals(0b10, dao.claimRecoveryFragments(123L, 456L, 900L, 2, 0b10, 21L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 900L, 2, 0b10, 22L))
+
+        val requests = dao.getRecoveryRequests(123L, 456L, 900L)
+        assertEquals(listOf(1, 2), requests.map { it.round })
+        assertEquals(listOf(0b10, 0b10), requests.map { it.requestedMask })
+        assertEquals(2, dao.getRecoveryRequest(123L, 456L, 900L)?.round)
+        // Cleanup from the previous round remains stale and cannot clear the new reservation.
+        assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 900L, 1, 0b10, 23L))
+        assertEquals(0b10, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
+    }
+
+    @Test
     fun recoveryRoundsAreIndependentForDifferentRequestingPeers() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
