@@ -613,9 +613,13 @@ abstract class CommonImageTransferDaoTest {
         ))
         assertEquals(0b1111, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
 
-        // A later round owns a new mask; delayed cleanup from round one cannot clear it.
-        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 900L, 2, 0b0010, 23L))
-        assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 900L, 1, 0b1111, 24L))
+        // Release one unsent fragment from round one so a later round can reserve it.
+        assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 900L, 1, 0b0010, 23L))
+        assertEquals(0b1101, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
+
+        // A later round owns that released fragment; delayed cleanup from round one cannot clear it.
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 900L, 2, 0b0010, 24L))
+        assertEquals(0, dao.releaseRecoveryFragments(123L, 456L, 900L, 1, 0b1111, 25L))
         assertEquals(0b0010, dao.getRecoveryRequest(123L, 456L, 900L)?.requestedMask)
         assertEquals(2, dao.getRecoveryRequest(123L, 456L, 900L)?.round)
     }
