@@ -524,7 +524,8 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(0b0100, dao.claimRecoveryFragments(123L, 456L, 700L, 3, 0b0100, 20L))
         assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 21L))
         assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 22L))
-        assertEquals(0b0001, dao.claimRecoveryFragments(123L, 456L, 800L, 2, 0b0011, 23L))
+        // Peer B may retry its previous-round bit; only same-round duplicates are suppressed.
+        assertEquals(0b0011, dao.claimRecoveryFragments(123L, 456L, 800L, 2, 0b0011, 23L))
 
         // Rolling back peer B's unsent suffix must not clear peer A's reservation.
         assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 800L, 2, 0b0001, 24L))
