@@ -957,7 +957,12 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
                         key != deviceKey &&
                         value == sourceName
                 }
-                val identityConflict = addressAliasPointsAtSource || sourceOwnedByAnotherDevice
+                // A legacy node-number claim can outlive the radio that created it. If it still points at
+                // this source DB while the authoritative hardware claim points elsewhere, treat it as
+                // an ownership conflict too; never merge that legacy DB into the known device's DB.
+                val legacyNodeClaimPointsAtSource = deviceKey != null && nodeClaim == sourceName && nodeClaim != claimed
+                val identityConflict =
+                    addressAliasPointsAtSource || sourceOwnedByAnotherDevice || legacyNodeClaimPointsAtSource
                 // Without a hardware ID there is no safe canonical destination to select when this DB is
                 // already claimed by another known radio. Do not let a reused primary address create a node claim
                 // that makes the unidentified radio appear to own that database.

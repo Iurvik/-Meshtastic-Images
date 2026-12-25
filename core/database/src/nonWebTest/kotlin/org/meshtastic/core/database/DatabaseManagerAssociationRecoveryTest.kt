@@ -168,6 +168,37 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
     }
 
     @Test
+    fun legacyNodeClaimCannotMergeAnotherRadiosDatabaseIntoKnownHardwareIdentity() = runTest(testDispatcher) {
+        val address = "legacy-node-claim-reused-address"
+        val knownDeviceId = "cafebabecafebabecafebabecafebabe"
+        val knownDeviceKey = stringPreferencesKey("device_db_for:${deviceKeyHex(knownDeviceId)}")
+        val nodeKey = stringPreferencesKey("node_db_for:123")
+
+        manager.switchActiveDatabase("known-device-transport")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = knownDeviceId)
+        val canonicalDatabase = manager.currentDb.value
+        val canonicalName = assertNotNull(armableDs.data.first()[knownDeviceKey])
+
+        // A previous app version left only a node-number claim for a different radio's address DB.
+        manager.switchActiveDatabase(address)
+        val legacySourceDatabase = manager.currentDb.value
+        val legacySourceName = buildDbName(address)
+        armableDs.edit { it[nodeKey] = legacySourceName }
+        var mergeAttempted = false
+        manager.beforeMerge = { _, _, _ -> mergeAttempted = true }
+
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = knownDeviceId)
+
+        val prefs = armableDs.data.first()
+        assertEquals(canonicalName, prefs[knownDeviceKey])
+        assertEquals(canonicalName, prefs[nodeKey])
+        assertEquals(canonicalName, prefs[stringPreferencesKey("addr_db_for:LEGACY-NODE-CLAIM-REUSED-ADDRESS")])
+        assertTrue(manager.currentDb.value === canonicalDatabase)
+        assertFalse(legacySourceDatabase in manager.closedDatabases)
+        assertFalse(mergeAttempted, "a legacy node claim is not proof that the source belongs to this hardware")
+    }
+
+    @Test
     fun unidentifiedRadioCannotClaimDatabaseOwnedByKnownHardware() = runTest(testDispatcher) {
         val reusedAddress = "reused-primary-radio-address"
         val knownDeviceId = "deadbeefdeadbeefdeadbeefdeadbeef"
