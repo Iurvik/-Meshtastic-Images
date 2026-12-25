@@ -958,6 +958,16 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
                         value == sourceName
                 }
                 val identityConflict = addressAliasPointsAtSource || sourceOwnedByAnotherDevice
+                // Without a hardware ID there is no safe canonical destination to select when this DB is
+                // already claimed by another known radio. Do not let a reused primary address create a node claim
+                // that makes the unidentified radio appear to own that database.
+                if (deviceKey == null && sourceOwnedByAnotherDevice) {
+                    Logger.w {
+                        "Ignored database association for unidentified radio at ${anonymizeAddress(address)}: " +
+                            "the active database is owned by another known device"
+                    }
+                    return@withLock
+                }
                 val localNodeNumKey = localNodeNumPrefKey(address)
                 if (prefs[localNodeNumKey] != nodeNum) {
                     datastore.edit {
