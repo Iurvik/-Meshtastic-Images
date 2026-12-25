@@ -213,7 +213,7 @@ interface ImageTransferDao {
         // A fragment already requested in an earlier round must not be re-claimed in a later
         // round. Within the current round, however, new bits are unioned with its existing mask.
         val currentRoundMask = if (previous?.round == round) previous.requestedMask else 0
-        val previouslyRequestedMask = previous?.requestedMask ?: 0
+        val previouslyRequestedMask = currentRoundMask
         val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
             mask or (1 shl fragment.fragmentIndex)
         }
