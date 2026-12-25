@@ -122,6 +122,51 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         assertFalse(mergeAttempted, "a stale address alias is not permission to merge unrelated radios")
     }
 
+    @Test
+    fun reusedPrimaryAddressCannotMergeDatabaseOwnedByAnotherKnownDevice() = runTest(testDispatcher) {
+        val reusedAddress = "reused-primary-radio-address"
+        val previousDeviceId = "deadbeefdeadbeef"
+        val reconnectingDeviceId = "cafebabecafebabe"
+        val previousDbName = buildDbName(reusedAddress)
+        val previousDeviceKey =
+            stringPreferencesKey("device_db_for:${deviceKeyHex(previousDeviceId)}")
+        val reconnectingDeviceKey =
+            stringPreferencesKey("device_db_for:${deviceKeyHex(reconnectingDeviceId)}")
+        val reusedAddressKey = stringPreferencesKey("addr_db_for:REUSED-PRIMARY-RADIO-ADDRESS")
+
+        // The first radio's primary database is selected directly from its transport address.
+        manager.switchActiveDatabase(reusedAddress)
+        val previousRadioDb = manager.currentDb.value
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = previousDeviceId)
+        assertEquals(previousDbName, armableDs.data.first()[previousDeviceKey])
+
+        // Remove the optional alias to reproduce a primary-address lookup with no explicit addr_db_for entry.
+        armableDs.edit { it.remove(reusedAddressKey) }
+
+        // The reconnecting physical radio is already known and owns a different canonical database.
+        manager.switchActiveDatabase("known-device-transport")
+        manager.associateCurrentDevice(nodeNum = 456, deviceId = reconnectingDeviceId)
+        val reconnectingDeviceDb = manager.currentDb.value
+        val reconnectingDbName = assertNotNull(armableDs.data.first()[reconnectingDeviceKey])
+        assertTrue(reconnectingDbName != previousDbName)
+
+        // It reconnects through the old radio's primary address, which resolves directly to previousDbName.
+        manager.switchActiveDatabase(reusedAddress)
+        assertTrue(manager.currentDb.value === previousRadioDb)
+        var mergeAttempted = false
+        manager.beforeMerge = { _, _, _ -> mergeAttempted = true }
+
+        manager.associateCurrentDevice(nodeNum = 456, deviceId = reconnectingDeviceId)
+
+        val prefs = armableDs.data.first()
+        assertEquals(reconnectingDbName, prefs[reconnectingDeviceKey])
+        assertEquals(previousDbName, prefs[previousDeviceKey], "the previous hardware claim must remain intact")
+        assertEquals(reconnectingDbName, prefs[stringPreferencesKey("node_db_for:456")])
+        assertEquals(reconnectingDbName, prefs[reusedAddressKey])
+        assertTrue(manager.currentDb.value === reconnectingDeviceDb)
+        assertFalse(mergeAttempted, "a primary address owned by another device must never trigger a merge")
+    }
+
     // Association and recovery tests
 
     /**
