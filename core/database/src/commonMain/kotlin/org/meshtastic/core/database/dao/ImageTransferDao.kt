@@ -210,11 +210,14 @@ interface ImageTransferDao {
 
         val previous = getRecoveryRequest(senderNode, imageId, requesterNode)
         if (previous != null && round < previous.round) return 0
-        val previousMask = if (previous?.round == round) previous.requestedMask else 0
+        // A fragment already requested in an earlier round must not be re-claimed in a later
+        // round. Within the current round, however, new bits are unioned with its existing mask.
+        val currentRoundMask = if (previous?.round == round) previous.requestedMask else 0
+        val previouslyRequestedMask = previous?.requestedMask ?: 0
         val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
             mask or (1 shl fragment.fragmentIndex)
         }
-        val newMask = requestedMask and previousMask.inv() and availableMask
+        val newMask = requestedMask and previouslyRequestedMask.inv() and availableMask
         if (newMask == 0) return 0
 
         val next = ImageTransferRecoveryRequestEntity(
@@ -222,7 +225,7 @@ interface ImageTransferDao {
             imageId = imageId,
             requesterNode = requesterNode,
             round = round,
-            requestedMask = previousMask or newMask,
+            requestedMask = currentRoundMask or newMask,
             updatedAt = maxOf(previous?.updatedAt ?: updatedAt, updatedAt),
         )
         if (previous == null) insertRecoveryRequestIgnore(next) else updateRecoveryRequest(next)
