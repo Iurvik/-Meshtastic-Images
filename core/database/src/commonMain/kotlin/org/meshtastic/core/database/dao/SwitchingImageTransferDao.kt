@@ -273,6 +273,18 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
     override suspend fun getCompletedImage(imageId: Int, fromNum: Int): ImageMessageEntity? =
         dbManager.withReadDb { it.imageTransferDao().getCompletedImage(imageId, fromNum) }
 
+    override suspend fun markIncomingTransferConflict(
+        senderNode: Long,
+        imageId: Long,
+        updatedAt: Long,
+        inProgressState: String,
+        conflictState: String,
+    ): Int = dbManager.withDb {
+        it.imageTransferDao().markIncomingTransferConflict(
+            senderNode, imageId, updatedAt, inProgressState, conflictState,
+        )
+    } ?: 0
+
     override suspend fun markIncomingTransferComplete(
         senderNode: Long,
         imageId: Long,
