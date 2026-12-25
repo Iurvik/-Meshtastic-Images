@@ -46,7 +46,7 @@ class DatabaseManagerBackfillTest : DatabaseManagerTestFixture() {
 
         val backfillJob = launch { manager.backfillSearchIndexIfNeeded(source) }
         assertEquals(source, backfillStarted.await())
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
         runCurrent()
 
         assertFalse(mergeStarted.isCompleted, "merge must wait for the admitted backfill writer")
@@ -88,7 +88,7 @@ class DatabaseManagerBackfillTest : DatabaseManagerTestFixture() {
             mergeStarted.complete(Unit)
             releaseMerge.await()
         }
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
         mergeStarted.await()
 
         val backfillJob = launch { manager.backfillSearchIndexIfNeeded(source) }

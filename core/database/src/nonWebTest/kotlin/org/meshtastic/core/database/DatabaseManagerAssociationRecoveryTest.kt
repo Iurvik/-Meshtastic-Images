@@ -53,13 +53,13 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         manager.associateDevice(
             address = "addrB",
             nodeNum = 123,
-            deviceId = "deadbeefdeadbeef",
+            deviceId = "deadbeefdeadbeefdeadbeefdeadbeef",
             isSessionActive = { true },
         )
 
         assertTrue(manager.currentDb.value === active)
         val prefs = armableDs.data.first()
-        assertNull(prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")])
+        assertNull(prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeefdeadbeefdeadbeef")}")])
         assertNull(prefs[stringPreferencesKey("node_db_for:123")])
         assertNull(prefs[stringPreferencesKey("addr_db_for:ADDRB")])
     }
@@ -69,8 +69,8 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         val address = "reused-radio-address"
         manager.switchActiveDatabase(address)
         val previousDeviceDb = manager.currentDb.value
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
-        val oldDeviceClaimKey = stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
+        val oldDeviceClaimKey = stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeefdeadbeefdeadbeef")}")
         val oldDeviceDbName = assertNotNull(armableDs.data.first()[oldDeviceClaimKey])
 
         // Model a persisted cross-transport alias left behind for the old physical radio.
@@ -79,11 +79,11 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         manager.beforeMerge = { _, _, _ -> mergeAttempted = true }
 
         // The replacement reuses both the transport address and node number, but has a different factory identity.
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "cafebabecafebabe")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "cafebabecafebabecafebabecafebabe")
 
-        val newDeviceDbName = buildDeviceDbName("cafebabecafebabe")
+        val newDeviceDbName = buildDeviceDbName("cafebabecafebabecafebabecafebabe")
         val prefs = armableDs.data.first()
-        assertEquals(newDeviceDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabe")}")])
+        assertEquals(newDeviceDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabecafebabecafebabe")}")])
         assertEquals(newDeviceDbName, prefs[stringPreferencesKey("node_db_for:123")])
         assertEquals(newDeviceDbName, prefs[stringPreferencesKey("addr_db_for:REUSED-RADIO-ADDRESS")])
         assertEquals(oldDeviceDbName, prefs[oldDeviceClaimKey], "the previous device claim must remain intact")
@@ -94,18 +94,18 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
 
     @Test
     fun staleAddressAliasCannotMergeIntoAnotherKnownHardwareIdentity() = runTest(testDispatcher) {
-        val knownDeviceId = "cafebabecafebabe"
+        val knownDeviceId = "cafebabecafebabecafebabecafebabe"
         manager.switchActiveDatabase("known-device-transport")
         manager.associateCurrentDevice(nodeNum = 456, deviceId = knownDeviceId)
         val knownDbName = assertNotNull(
-            armableDs.data.first()[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabe")}")],
+            armableDs.data.first()[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabecafebabecafebabe")}")],
         )
 
         manager.switchActiveDatabase("reused-radio-address")
         val previousRadioDb = manager.currentDb.value
-        manager.associateCurrentDevice(nodeNum = 789, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 789, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         val previousRadioDbName = assertNotNull(
-            armableDs.data.first()[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")],
+            armableDs.data.first()[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeefdeadbeefdeadbeef")}")],
         )
         armableDs.edit { it[stringPreferencesKey("addr_db_for:REUSED-RADIO-ADDRESS")] = previousRadioDbName }
         var mergeAttempted = false
@@ -116,8 +116,8 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
 
         val prefs = armableDs.data.first()
         assertEquals(knownDbName, prefs[stringPreferencesKey("addr_db_for:REUSED-RADIO-ADDRESS")])
-        assertEquals(knownDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabe")}")])
-        assertEquals(previousRadioDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")])
+        assertEquals(knownDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("cafebabecafebabecafebabecafebabe")}")])
+        assertEquals(previousRadioDbName, prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeefdeadbeefdeadbeef")}")])
         assertTrue(manager.currentDb.value !== previousRadioDb)
         assertFalse(mergeAttempted, "a stale address alias is not permission to merge unrelated radios")
     }
@@ -125,8 +125,8 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
     @Test
     fun reusedPrimaryAddressCannotMergeDatabaseOwnedByAnotherKnownDevice() = runTest(testDispatcher) {
         val reusedAddress = "reused-primary-radio-address"
-        val previousDeviceId = "deadbeefdeadbeef"
-        val reconnectingDeviceId = "cafebabecafebabe"
+        val previousDeviceId = "deadbeefdeadbeefdeadbeefdeadbeef"
+        val reconnectingDeviceId = "cafebabecafebabecafebabecafebabe"
         val previousDbName = buildDbName(reusedAddress)
         val previousDeviceKey =
             stringPreferencesKey("device_db_for:${deviceKeyHex(previousDeviceId)}")
@@ -170,7 +170,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
     @Test
     fun unidentifiedRadioCannotClaimDatabaseOwnedByKnownHardware() = runTest(testDispatcher) {
         val reusedAddress = "reused-primary-radio-address"
-        val knownDeviceId = "deadbeefdeadbeef"
+        val knownDeviceId = "deadbeefdeadbeefdeadbeefdeadbeef"
         val knownDeviceKey = stringPreferencesKey("device_db_for:${deviceKeyHex(knownDeviceId)}")
         val anonymousNodeKey = stringPreferencesKey("node_db_for:456")
         val addressAliasKey = stringPreferencesKey("addr_db_for:REUSED-PRIMARY-RADIO-ADDRESS")
@@ -217,7 +217,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         }
 
         // associateDevice should reach the merge branch, publish dest, then time out on the drain.
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
 
         // Advance virtual time past WRITER_DRAIN_TIMEOUT_MS (5_000ms) to trigger the drain timeout.
         advanceTimeBy(5_501)
@@ -229,7 +229,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         writerJob.join()
 
         // Retry: with no writer in-flight, the drain succeeds and the merge commits.
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         assertEquals(
             dbA,
@@ -254,7 +254,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
             }
         }
 
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
 
         // Cancel while suspended in drainWriters (before the 5s timeout fires).
         associateJob.cancelAndJoin()
@@ -270,7 +270,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         gate.complete(Unit)
         writerJob.join()
 
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         assertEquals(
             dbA,
@@ -286,14 +286,14 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
     @Test
     fun atomicRoutingMetadataAllPointToCanonical() = runTest(testDispatcher) {
         manager.switchActiveDatabase("addrA")
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         manager.switchActiveDatabase("addrB")
 
         // No writer is held, so the drain succeeds immediately and the merge commits.
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         val prefs = armableDs.data.first()
-        val deviceClaim = prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")]
+        val deviceClaim = prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeefdeadbeefdeadbeef")}")]
         val nodeClaim = prefs[stringPreferencesKey("node_db_for:123")]
         val addrClaim = prefs[stringPreferencesKey("addr_db_for:ADDRB")]
 
@@ -317,7 +317,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
             pendingObserved = true
         }
 
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         assertTrue(pendingObserved, "pending route must be durable before merge starts")
         val prefs = armableDs.data.first()
@@ -330,7 +330,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         val (_, source) = setupTwoDatabases()
         manager.failMergeWith = RuntimeException("pre-commit failure")
 
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         assertEquals(source, manager.currentDb.value)
         val prefs = armableDs.data.first()
@@ -387,7 +387,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         manager.afterMergeCommitted = {
             armableDs.armFailBeforeCommit(RuntimeException("simulated final-routing failure"))
         }
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         armableDs.edit { it[stringPreferencesKey("addr_db_for:ADDRB")] = buildDbName("addrB") }
 
         manager.switchActiveDatabase(null)
@@ -487,7 +487,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
 
         var caught: CancellationException? = null
         try {
-            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         } catch (e: CancellationException) {
             caught = e
         }
@@ -496,7 +496,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
 
         // Routing metadata was durably committed before the wrapper threw. All claims must agree.
         val prefs = armableDs.data.first()
-        val deviceClaim = prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")]
+        val deviceClaim = prefs[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeefdeadbeefdeadbeef")}")]
         val nodeClaim = prefs[stringPreferencesKey("node_db_for:123")]
         val addrClaim = prefs[stringPreferencesKey("addr_db_for:ADDRB")]
         assertNotNull(deviceClaim, "device claim committed")
@@ -518,7 +518,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
             armableDs.armFailBeforeCommit(RuntimeException("simulated DataStore failure"))
         }
 
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         assertEquals(dbA, manager.currentDb.value, "dest must remain active — source is NOT restored")
 
         // Before retry: routing metadata was NOT persisted (FailBeforeCommit prevented the edit).
@@ -537,10 +537,10 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         )
 
         // Retry repairs routing metadata via the already-unified branch.
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         val prefsAfter = armableDs.data.first()
-        val deviceClaim = prefsAfter[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeef")}")]
+        val deviceClaim = prefsAfter[stringPreferencesKey("device_db_for:${deviceKeyHex("deadbeefdeadbeefdeadbeefdeadbeef")}")]
         val nodeClaim = prefsAfter[stringPreferencesKey("node_db_for:123")]
         val addrClaim = prefsAfter[stringPreferencesKey("addr_db_for:ADDRB")]
         assertNotNull(deviceClaim, "device claim repaired")
@@ -563,7 +563,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
         manager.afterMergeCommitted = {
             armableDs.armFailBeforeCommit(RuntimeException("simulated DataStore failure"))
         }
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         val destDb = manager.currentDb.value
         assertEquals(dbA, destDb, "destination is dbA (the canonical DB)")
@@ -599,7 +599,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
 
         var caught: TestError? = null
         try {
-            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         } catch (error: TestError) {
             caught = error
         }
@@ -623,7 +623,7 @@ class DatabaseManagerAssociationRecoveryTest : DatabaseManagerTestFixture() {
 
         var caught: TestError? = null
         try {
-            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         } catch (error: TestError) {
             caught = error
         }

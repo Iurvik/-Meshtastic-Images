@@ -315,7 +315,7 @@ abstract class DatabaseManagerTestFixture {
      */
     protected suspend fun setupTwoDatabases(): Pair<MeshtasticDatabase, MeshtasticDatabase> {
         manager.switchActiveDatabase("addrA")
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         val dbA = manager.currentDb.value
 
         manager.switchActiveDatabase("addrB")

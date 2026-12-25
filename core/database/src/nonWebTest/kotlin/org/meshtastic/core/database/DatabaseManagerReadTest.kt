@@ -159,7 +159,7 @@ class DatabaseManagerReadTest : DatabaseManagerTestFixture() {
             releaseMerge.await()
         }
 
-        val association = async { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val association = async { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
         mergeStarted.await()
 
         val read = async {

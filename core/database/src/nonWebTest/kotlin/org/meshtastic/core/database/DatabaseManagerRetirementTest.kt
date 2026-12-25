@@ -42,7 +42,7 @@ class DatabaseManagerRetirementTest : DatabaseManagerTestFixture() {
         val sourceDb = manager.currentDb.value
 
         // Successful merge logically retires the source but does not close its pool.
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         assertEquals(dbA, manager.currentDb.value, "destination must be canonical after successful merge")
 
         // Direct DAO read on the retained source reference — must succeed (pool still open).
@@ -64,7 +64,7 @@ class DatabaseManagerRetirementTest : DatabaseManagerTestFixture() {
 
         manager.associateCurrentDevice(
             nodeNum = 123,
-            deviceId = "deadbeefdeadbeef",
+            deviceId = "deadbeefdeadbeefdeadbeefdeadbeef",
             isSessionActive = { sessionActive },
         )
 
@@ -119,7 +119,7 @@ class DatabaseManagerRetirementTest : DatabaseManagerTestFixture() {
     @Test
     fun shutdownDoesNotDeleteRetiredFileWhenItsPoolFailsToClose() = runTest(testDispatcher) {
         val (_, retiredSource) = setupTwoDatabases()
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         val retiredName = buildDbName("addrB")
         manager.failCloseFor = retiredSource
 

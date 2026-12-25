@@ -189,7 +189,7 @@ class DatabaseManagerShutdownTest : DatabaseManagerTestFixture() {
         assertFalse(rejectedWriterRan)
         assertFailsWith<IllegalStateException> { manager.switchActiveDatabase("addrB") }
         assertFailsWith<IllegalStateException> {
-            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         }
 
         releaseWriter.complete(Unit)
@@ -575,7 +575,7 @@ class DatabaseManagerShutdownTest : DatabaseManagerTestFixture() {
             releaseFinalization.await()
         }
 
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
         mergeCommitted.await()
         val closeJob = launch { manager.close() }
         runCurrent()
@@ -603,7 +603,7 @@ class DatabaseManagerShutdownTest : DatabaseManagerTestFixture() {
     @Test
     fun closeIsIdempotentAndCleansRetiredSources() = runTest(testDispatcher) {
         setupTwoDatabases()
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
 
         manager.close()
         manager.close()
@@ -626,7 +626,7 @@ class DatabaseManagerShutdownTest : DatabaseManagerTestFixture() {
             releaseMerge.await()
         }
 
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
         beforeMergeReached.await()
         val closeJob = launch { manager.close() }
         runCurrent()
@@ -659,7 +659,7 @@ class DatabaseManagerShutdownTest : DatabaseManagerTestFixture() {
         val associateJob = launch {
             releaseAssociate.await()
             associationResult.complete(
-                runCatching { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") },
+                runCatching { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") },
             )
         }
 

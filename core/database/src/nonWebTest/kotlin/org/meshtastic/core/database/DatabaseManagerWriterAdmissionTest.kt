@@ -49,7 +49,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
                 null
             }
         }
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
 
         val newWriterStarted = CompletableDeferred<Unit>()
         val newWriterDb = CompletableDeferred<MeshtasticDatabase>()
@@ -97,7 +97,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
                 null
             }
         }
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
 
         val newWriterDb = CompletableDeferred<MeshtasticDatabase>()
         var newWriterInvocationCount = 0
@@ -140,7 +140,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
                 null
             }
         }
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
 
         val newWriterDb = CompletableDeferred<MeshtasticDatabase>()
         val newWriterJob = launch {
@@ -175,7 +175,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
                 null
             }
         }
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
 
         val newWriterDb = CompletableDeferred<MeshtasticDatabase>()
         val newWriterJob = launch {
@@ -211,7 +211,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
                 null
             }
         }
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
         var newWriterInvocationCount = 0
         val newWriterDb = CompletableDeferred<MeshtasticDatabase>()
         val newWriterJob = launch {
@@ -257,7 +257,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
         val (canonicalDb, _) = setupTwoDatabases()
 
         // The active transport is addrB, whose database was merged into addrA's canonical database.
-        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+        manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         assertEquals(canonicalDb, manager.currentDb.value)
 
         var usedDatabase: MeshtasticDatabase? = null
@@ -281,7 +281,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
         }
 
         val associateJob = launch {
-            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef")
+            manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef")
         }
         mergeStarted.await()
 
@@ -321,7 +321,7 @@ class DatabaseManagerWriterAdmissionTest : DatabaseManagerTestFixture() {
             releaseMerge.await()
         }
 
-        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeef") }
+        val associateJob = launch { manager.associateCurrentDevice(nodeNum = 123, deviceId = "deadbeefdeadbeefdeadbeefdeadbeef") }
         mergeStarted.await()
         var writerBlockRan = false
         val waitingWriter = async {
