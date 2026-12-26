@@ -162,7 +162,7 @@ class ImageTransferPacketHandlerImpl(
         val address = session.address
         val payload = packet.decoded?.payload?.toByteArray() ?: return
         if (payload.isRecoveryRequestEnvelope()) {
-            handleRecoveryRequest(payload, address, packet.from.toLong() and UINT32_MAX)
+            handleRecoveryRequest(payload, address, packet.from.toLong() and UINT32_MAX, contactKey)
             return
         }
         if (!payload.isImageFragmentEnvelope()) return
@@ -432,8 +432,15 @@ class ImageTransferPacketHandlerImpl(
                     current.fragmentCount,
                     currentFragments.map { it.fragmentIndex },
                 )
+                val channel = try {
+                    imageTransferChannel(current.contactKey)
+                } catch (exception: IllegalArgumentException) {
+                    Logger.w(exception) { "Cannot resolve channel for image recovery request $imageId" }
+                    return@handledLaunch
+                }
                 val observationKey = RecoveryObservationKey(
                     address = address,
+                    channel = channel,
                     senderNode = senderNode,
                     imageId = imageId,
                     imageCrc32 = current.imageCrc32,
@@ -451,12 +458,6 @@ class ImageTransferPacketHandlerImpl(
                 val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
                 val nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value)
                     ?: return@handledLaunch
-                val channel = try {
-                    ContactKey(current.contactKey).channel
-                } catch (exception: IllegalArgumentException) {
-                    Logger.w(exception) { "Cannot resolve channel for image recovery request $imageId" }
-                    return@handledLaunch
-                }
                 val round = current.recoveryRound + 1
                 val claimed = retryIncomingImagePersistence {
                     databaseProvider.withDbForAddress(address) { db ->
@@ -578,7 +579,12 @@ class ImageTransferPacketHandlerImpl(
     }
 
     /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
-    private suspend fun handleRecoveryRequest(payload: ByteArray, address: String, requesterNode: Long) {
+    private suspend fun handleRecoveryRequest(
+        payload: ByteArray,
+        address: String,
+        requesterNode: Long,
+        contactKey: String,
+    ) {
         val request = try {
             ImageTransferProtocol.decodeRecoveryRequest(payload)
         } catch (exception: IllegalArgumentException) {
@@ -587,7 +593,7 @@ class ImageTransferPacketHandlerImpl(
         }
         // Every receiver listens to the broadcast, not only the original sender. Remember the
         // requested mask so peers can suppress duplicate requests or ask only for uncovered bits.
-        observeRecoveryRequest(request, address)
+        observeRecoveryRequest(request, address, contactKey)
 
         val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address } ?: return
         if (!radioInterfaceService.isSessionActive(session)) return
@@ -602,6 +608,12 @@ class ImageTransferPacketHandlerImpl(
         if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
             transfer.imageCrc32 != request.imageCrc32 || transfer.fragmentCount != request.fragmentCount
         ) return
+        if (!isRecoveryRequestOnTransferChannel(contactKey, transfer.contactKey)) {
+            Logger.w {
+                "Dropping image recovery request received on a different channel for imageId=${request.imageId}"
+            }
+            return
+        }
         val client = radioInterfaceService.clientForSession(session) ?: return
         val channel = try {
             ContactKey(transfer.contactKey).channel
@@ -777,9 +789,20 @@ class ImageTransferPacketHandlerImpl(
         }
     }
 
-    private fun observeRecoveryRequest(request: ImageTransferProtocol.RecoveryRequest, address: String) {
+    private fun observeRecoveryRequest(
+        request: ImageTransferProtocol.RecoveryRequest,
+        address: String,
+        contactKey: String,
+    ) {
+        val channel = try {
+            imageTransferChannel(contactKey)
+        } catch (exception: IllegalArgumentException) {
+            Logger.w(exception) { "Dropping image recovery observation from an invalid channel" }
+            return
+        }
         val key = RecoveryObservationKey(
             address = address,
+            channel = channel,
             senderNode = request.targetSenderNode,
             imageId = request.imageId,
             imageCrc32 = request.imageCrc32,
@@ -808,6 +831,7 @@ class ImageTransferPacketHandlerImpl(
 
     internal data class RecoveryObservationKey(
         val address: String,
+        val channel: Int,
         val senderNode: Long,
         val imageId: Long,
         val imageCrc32: Long,
@@ -842,6 +866,7 @@ class ImageTransferPacketHandlerImpl(
                     compareBy<Map.Entry<ImageTransferPacketHandlerImpl.RecoveryObservationKey, ImageTransferPacketHandlerImpl.RecoveryObservation>> {
                         it.value.observedAt
                     }.thenBy { it.key.address }
+                        .thenBy { it.key.channel }
                         .thenBy { it.key.senderNode }
                         .thenBy { it.key.imageId }
                         .thenBy { it.key.imageCrc32 }

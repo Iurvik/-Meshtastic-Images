@@ -3,8 +3,19 @@ package org.meshtastic.core.data.manager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ImageTransferRecoveryTest {
+    @Test
+    fun recoveryRequestMustMatchTheOriginalBroadcastChannel() {
+        assertTrue(isRecoveryRequestOnTransferChannel("2^all", "2^all"))
+        assertFalse(isRecoveryRequestOnTransferChannel("3^all", "2^all"))
+        assertFalse(isRecoveryRequestOnTransferChannel("8^all", "2^all"))
+        assertFalse(isRecoveryRequestOnTransferChannel("2!12345678", "2^all"))
+        assertFalse(isRecoveryRequestOnTransferChannel("~retired^all", "2^all"))
+    }
+
     @Test
     fun missingMaskSelectsOnlyRequestedFragmentsInIndexOrder() {
         assertEquals(listOf(0, 2, 5), imageRecoveryFragmentIndices(0b100101, 6))
@@ -127,6 +138,7 @@ class ImageTransferRecoveryTest {
     fun recoveryObservationsAreBoundedAndKeepNewestEntries() {
         fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
             address = "radio-A",
+            channel = 0,
             senderNode = 123L,
             imageId = imageId,
             imageCrc32 = 456L,
@@ -150,6 +162,7 @@ class ImageTransferRecoveryTest {
     fun recoveryObservationTrimmingIsDeterministicWhenTimestampsTie() {
         fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
             address = "radio-A",
+            channel = 0,
             senderNode = 123L,
             imageId = imageId,
             imageCrc32 = 456L,
@@ -181,6 +194,7 @@ class ImageTransferRecoveryTest {
     fun recoveryObservationsDropExpiredAndFutureDatedEntries() {
         fun key(imageId: Long) = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
             address = "radio-A",
+            channel = 0,
             senderNode = 123L,
             imageId = imageId,
             imageCrc32 = 456L,
@@ -206,11 +220,36 @@ class ImageTransferRecoveryTest {
     }
 
     @Test
+    fun recoveryObservationsFromDifferentChannelsRemainIndependent() {
+        val channelZero = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
+            address = "radio-A",
+            channel = 0,
+            senderNode = 123L,
+            imageId = 456L,
+            imageCrc32 = 789L,
+            fragmentCount = 4,
+            round = 1,
+        )
+        val channelOne = channelZero.copy(channel = 1)
+        val result = updateRecoveryObservations(
+            previous = mapOf(channelZero to ImageTransferPacketHandlerImpl.RecoveryObservation(0b0001, 90L)),
+            key = channelOne,
+            missingMask = 0b0100,
+            observedAt = 100L,
+            retentionMillis = 60_000L,
+            maxEntries = 10,
+        )
+
+        assertEquals(2, result.size)
+        assertEquals(0b0001, result.getValue(channelZero).missingMask)
+        assertEquals(0b0100, result.getValue(channelOne).missingMask)
+    }
+
+    @Test
     fun repeatedRecoveryObservationUnionsMasks() {
         val key = ImageTransferPacketHandlerImpl.RecoveryObservationKey(
             address = "radio-A",
-            sessionGeneration = 7L,
-            senderNode = 123L,
+            channel = 0,            senderNode = 123L,
             imageId = 456L,
             imageCrc32 = 789L,
             fragmentCount = 4,

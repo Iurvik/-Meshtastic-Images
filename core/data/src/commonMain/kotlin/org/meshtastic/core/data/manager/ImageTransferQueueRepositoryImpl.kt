@@ -129,6 +129,14 @@ internal fun imageTransferChannel(contactKey: String): Int {
 }
 
 
+/** Recovery traffic is broadcast-only too: a request must arrive on the transfer's original channel. */
+internal fun isRecoveryRequestOnTransferChannel(
+    requestContactKey: String,
+    transferContactKey: String,
+): Boolean =
+    runCatching { imageTransferChannel(requestContactKey) == imageTransferChannel(transferContactKey) }
+        .getOrDefault(false)
+
 /** Rejects a queue operation if device selection replaced or revoked its captured radio session. */
 internal fun isImageTransferQueueSessionCurrent(
     capturedSession: RadioSessionContext,
