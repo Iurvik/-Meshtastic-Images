@@ -472,7 +472,10 @@ class ImageTransferPacketHandlerImpl(
                 val claimed = retryIncomingImagePersistence {
                     databaseProvider.withDbForAddress(address) { db ->
                         db.imageTransferDao().claimIncomingRecoveryRound(
-                            senderNode, imageId, round, missingMask, current.lastFragmentAt, nowMillis,
+                            expectedTransfer = current,
+                            round = round,
+                            requestedMask = missingMask,
+                            updatedAt = nowMillis,
                         )
                     } ?: throw IllegalStateException("No active database while claiming incoming recovery round")
                 }
@@ -529,13 +532,13 @@ class ImageTransferPacketHandlerImpl(
                 } catch (cancelled: CancellationException) {
                     // Cancellation before dispatch begins is a definite non-send; during dispatch it is ambiguous.
                     if (!dispatchStarted) {
-                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask, current.lastFragmentAt)
+                        releaseIncomingRecoveryClaim(address, current, round, missingMask)
                     }
                     throw cancelled
                 } catch (exception: Exception) {
                     // Preparation/admission failures are definite non-sends; after dispatch starts the outcome is ambiguous.
                     if (!dispatchStarted) {
-                        releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask, current.lastFragmentAt)
+                        releaseIncomingRecoveryClaim(address, current, round, missingMask)
                     } else {
                         Logger.w(exception) { "Image recovery request dispatch failed with ambiguous outcome" }
                     }
@@ -543,7 +546,7 @@ class ImageTransferPacketHandlerImpl(
                 }
                 val handle = paced.value
                 if (!paced.admitted || !paced.dispatched || handle == null) {
-                    releaseIncomingRecoveryClaim(address, senderNode, imageId, round, missingMask, current.lastFragmentAt)
+                    releaseIncomingRecoveryClaim(address, current, round, missingMask)
                     return@handledLaunch
                 }
                 try {
@@ -776,22 +779,18 @@ class ImageTransferPacketHandlerImpl(
     /** Rolls back only the exact reservation whose packet was definitely not dispatched. */
     private suspend fun releaseIncomingRecoveryClaim(
         address: String,
-        senderNode: Long,
-        imageId: Long,
+        expectedTransfer: ImageTransferEntity,
         round: Int,
         missingMask: Int,
-        expectedLastFragmentAt: Long,
     ) {
         withContext(NonCancellable) {
             retryIncomingImagePersistence {
                 databaseProvider.withDbForAddress(address) { db ->
                     db.imageTransferDao().releaseIncomingRecoveryRound(
-                        senderNode = senderNode,
-                        imageId = imageId,
+                        expectedTransfer = expectedTransfer,
                         round = round,
                         requestedMask = missingMask,
                         previousRound = round - 1,
-                        expectedLastFragmentAt = expectedLastFragmentAt,
                         updatedAt = nowMillis,
                     )
                 } ?: throw IllegalStateException("No active database while releasing incoming recovery round")

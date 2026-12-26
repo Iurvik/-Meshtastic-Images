@@ -291,41 +291,56 @@ interface ImageTransferDao {
     }
 
     /** Atomically claims the next recovery round for an active incoming transfer. */
-    @Query(
-        "UPDATE image_transfer SET recovery_round = :round, requested_mask = :requestedMask, updated_at = :updatedAt " +
-            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 0 " +
-            "AND state = :inProgressState AND recovery_round < :round AND last_fragment_at = :expectedLastFragmentAt",
-    )
+    /** Claims a recovery round only for the exact transfer snapshot observed by its worker. */
+    @Transaction
     suspend fun claimIncomingRecoveryRound(
-        senderNode: Long,
-        imageId: Long,
+        expectedTransfer: ImageTransferEntity,
         round: Int,
         requestedMask: Int,
-        expectedLastFragmentAt: Long,
         updatedAt: Long,
-        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
-    ): Int
+    ): Int {
+        val current = getTransfer(expectedTransfer.senderNode, expectedTransfer.imageId) ?: return 0
+        if (current != expectedTransfer || current.isOutgoing ||
+            current.state != ImageTransferEntity.STATE_IN_PROGRESS || current.recoveryRound >= round
+        ) return 0
+        updateTransfer(current.copy(
+            recoveryRound = round,
+            requestedMask = requestedMask,
+            updatedAt = maxOf(current.updatedAt, updatedAt),
+        ))
+        return 1
+    }
 
     /**
      * Releases an incoming recovery-round reservation only when it still matches the failed send.
      * This compare-and-set prevents a stale failure from rolling back a newer round or mask.
      */
-    @Query(
-        "UPDATE image_transfer SET recovery_round = :previousRound, requested_mask = 0, updated_at = :updatedAt " +
-            "WHERE sender_node = :senderNode AND image_id = :imageId AND is_outgoing = 0 " +
-            "AND state = :inProgressState AND recovery_round = :round AND requested_mask = :requestedMask " +
-            "AND last_fragment_at = :expectedLastFragmentAt",
-    )
+    /** Rolls back a reservation only while both its transfer identity and reservation still match. */
+    @Transaction
     suspend fun releaseIncomingRecoveryRound(
-        senderNode: Long,
-        imageId: Long,
+        expectedTransfer: ImageTransferEntity,
         round: Int,
         requestedMask: Int,
         previousRound: Int,
-        expectedLastFragmentAt: Long,
         updatedAt: Long,
-        inProgressState: String = ImageTransferEntity.STATE_IN_PROGRESS,
-    ): Int
+    ): Int {
+        val current = getTransfer(expectedTransfer.senderNode, expectedTransfer.imageId) ?: return 0
+        if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+            current.createdAt != expectedTransfer.createdAt ||
+            current.contactKey != expectedTransfer.contactKey ||
+            current.fragmentCount != expectedTransfer.fragmentCount ||
+            current.encodedSize != expectedTransfer.encodedSize ||
+            current.imageCrc32 != expectedTransfer.imageCrc32 ||
+            current.lastFragmentAt != expectedTransfer.lastFragmentAt ||
+            current.recoveryRound != round || current.requestedMask != requestedMask
+        ) return 0
+        updateTransfer(current.copy(
+            recoveryRound = previousRound,
+            requestedMask = 0,
+            updatedAt = maxOf(current.updatedAt, updatedAt),
+        ))
+        return 1
+    }
 
     /** Unconditional state setter retained for deterministic DAO setup and migration tests. */
     @Query(

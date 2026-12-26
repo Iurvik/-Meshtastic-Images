@@ -83,11 +83,9 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(
             0,
             dao.claimIncomingRecoveryRound(
-                senderNode = 123L,
-                imageId = 456L,
+                expectedTransfer = transfer,
                 round = 1,
                 requestedMask = 0b110,
-                expectedLastFragmentAt = 200L,
                 updatedAt = 400L,
             ),
         )
@@ -95,11 +93,9 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(
             1,
             dao.claimIncomingRecoveryRound(
-                senderNode = 123L,
-                imageId = 456L,
+                expectedTransfer = transfer.copy(updatedAt = 300L, lastFragmentAt = 300L),
                 round = 1,
                 requestedMask = 0b110,
-                expectedLastFragmentAt = 300L,
                 updatedAt = 400L,
             ),
         )
@@ -735,29 +731,49 @@ abstract class CommonImageTransferDaoTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
         val dao = db.imageTransferDao()
-        dao.insertTransfer(
-            ImageTransferEntity(
-                senderNode = 123L, imageId = 456L, fragmentCount = 3, encodedSize = 9,
-                imageCrc32 = 789L, isOutgoing = false, contactKey = "0!123",
-                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
-            ),
+        val transfer = ImageTransferEntity(
+            senderNode = 123L, imageId = 456L, fragmentCount = 3, encodedSize = 9,
+            imageCrc32 = 789L, isOutgoing = false, contactKey = "0!123",
+            createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
         )
+        dao.insertTransfer(transfer)
 
-        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b011, 10L, 20L))
-        assertEquals(0, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b001, 0, 10L, 21L))
-        assertEquals(0, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b011, 0, 11L, 22L))
-        assertEquals(1, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b011, 0, 10L, 22L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(transfer, 1, 0b011, 20L))
+        assertEquals(0, dao.releaseIncomingRecoveryRound(transfer, 1, 0b001, 0, 21L))
+        assertEquals(0, dao.releaseIncomingRecoveryRound(transfer.copy(lastFragmentAt = 11L), 1, 0b011, 0, 22L))
+        assertEquals(1, dao.releaseIncomingRecoveryRound(transfer, 1, 0b011, 0, 22L))
         assertEquals(0, dao.getTransfer(123L, 456L)?.recoveryRound)
         assertEquals(0, dao.getTransfer(123L, 456L)?.requestedMask)
 
-        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 1, 0b101, 10L, 23L))
-        assertEquals(1, dao.claimIncomingRecoveryRound(123L, 456L, 2, 0b010, 10L, 24L))
-        assertEquals(0, dao.releaseIncomingRecoveryRound(123L, 456L, 1, 0b101, 0, 10L, 25L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(transfer, 1, 0b101, 23L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(transfer, 2, 0b010, 24L))
+        assertEquals(0, dao.releaseIncomingRecoveryRound(transfer, 1, 0b101, 0, 25L))
         assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
         assertEquals(0b010, dao.getTransfer(123L, 456L)?.requestedMask)
     }
 
 
+    @Test
+    fun staleRecoveryWorkerCannotClaimOrReleaseReplacementTransferWithSameFragmentTimestamp() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val original = ImageTransferEntity(
+            senderNode = 123L, imageId = 456L, fragmentCount = 3, encodedSize = 9,
+            imageCrc32 = 789L, isOutgoing = false, contactKey = "0!123",
+            createdAt = 10L, updatedAt = 10L, lastFragmentAt = 20L,
+        )
+        dao.insertTransfer(original)
+
+        assertEquals(1, dao.claimIncomingRecoveryRound(original, 1, 0b011, 30L))
+        dao.deleteTransfer(123L, 456L)
+        val replacement = original.copy(createdAt = 40L, updatedAt = 40L, recoveryRound = 0, requestedMask = 0)
+        dao.insertTransfer(replacement)
+
+        assertEquals(0, dao.claimIncomingRecoveryRound(original, 1, 0b011, 50L))
+        assertEquals(0, dao.releaseIncomingRecoveryRound(original, 1, 0b011, 0, 50L))
+        assertEquals(replacement, dao.getTransfer(123L, 456L))
+    }
 
     @Test
     fun concurrentDifferentFragmentsAreBothPersistedWithoutLosingProgress() = runTest {
