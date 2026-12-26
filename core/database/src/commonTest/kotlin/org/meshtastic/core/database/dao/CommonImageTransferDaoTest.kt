@@ -827,7 +827,12 @@ abstract class CommonImageTransferDaoTest {
 
         // A new fragment may arrive after the request was reserved but before its explicit radio rejection.
         // The same reservation is still safe to roll back; preserve the newer fragment timestamp.
-        val updatedByFragment = transfer.copy(updatedAt = 21L, lastFragmentAt = 21L)
+        val updatedByFragment = transfer.copy(
+            updatedAt = 21L,
+            lastFragmentAt = 21L,
+            recoveryRound = 1,
+            requestedMask = 0b011,
+        )
         dao.updateTransfer(updatedByFragment)
         assertEquals(1, dao.releaseIncomingRecoveryRound(transfer, 1, 0b011, 0, 22L))
         val released = requireNotNull(dao.getTransfer(123L, 456L))
