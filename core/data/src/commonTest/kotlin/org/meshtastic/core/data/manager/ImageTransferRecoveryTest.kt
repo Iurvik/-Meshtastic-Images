@@ -277,4 +277,12 @@ class ImageTransferRecoveryTest {
         assertFalse(isImageRecoveryFragmentRetryable(QueueReceipt.Unconfirmed))
     }
 
+    @Test
+    fun onlyExplicitNegativeReceiptsReleaseIncomingRecoveryRequestReservations() {
+        assertTrue(isImageRecoveryRequestRetryable(QueueReceipt.Rejected))
+        assertTrue(isImageRecoveryRequestRetryable(QueueReceipt.NotDispatched))
+        assertFalse(isImageRecoveryRequestRetryable(QueueReceipt.Accepted))
+        assertFalse(isImageRecoveryRequestRetryable(QueueReceipt.Unconfirmed))
+    }
+
 }

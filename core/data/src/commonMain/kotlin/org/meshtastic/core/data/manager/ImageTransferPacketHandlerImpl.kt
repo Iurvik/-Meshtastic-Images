@@ -552,10 +552,15 @@ class ImageTransferPacketHandlerImpl(
                 }
                 try {
                     // A queue receipt is local transport evidence, not confirmation that the sender received the request.
-                    handle.awaitQueueReceipt()
+                    val receipt = handle.awaitQueueReceipt()
+                    if (isImageRecoveryRequestRetryable(receipt)) {
+                        // Explicit rejection means the request was not accepted by the radio; restore this round.
+                        releaseIncomingRecoveryClaim(address, current, round, missingMask)
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (exception: Exception) {
+                    // An unavailable receipt is ambiguous; keep the round claimed to avoid duplicate requests.
                     Logger.w(exception) { "Image recovery request queue receipt unavailable for imageId=$imageId" }
                 }
             } finally {
@@ -1062,4 +1067,8 @@ internal fun localNodeNumForImageSessionIdentity(
 
 /** Only explicit negative radio receipts make a recovery fragment safe to retry in this round. */
 internal fun isImageRecoveryFragmentRetryable(receipt: QueueReceipt): Boolean =
+    receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched
+
+/** Only explicit negative radio receipts make an incoming recovery request safe to retry in this round. */
+internal fun isImageRecoveryRequestRetryable(receipt: QueueReceipt): Boolean =
     receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched
