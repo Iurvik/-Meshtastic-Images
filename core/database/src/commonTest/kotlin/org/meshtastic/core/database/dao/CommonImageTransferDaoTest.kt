@@ -760,6 +760,90 @@ abstract class CommonImageTransferDaoTest {
 
 
     @Test
+    fun concurrentDifferentFragmentsAreBothPersistedWithoutLosingProgress() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 100L,
+            lastFragmentAt = 100L,
+        )
+
+        val results = listOf(0, 1).map { index ->
+            async {
+                dao.saveTransferWithFragment(
+                    transfer.copy(updatedAt = 200L + index, lastFragmentAt = 200L + index),
+                    ImageTransferFragmentEntity(
+                        senderNode = 123L,
+                        imageId = 456L,
+                        fragmentIndex = index,
+                        fragmentData = byteArrayOf(index.toByte(), 1, 2),
+                        status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                        updatedAt = 200L + index,
+                    ),
+                )
+            }
+        }.awaitAll()
+
+        assertTrue(results.all { it > 0L })
+        val savedFragments = dao.getFragments(123L, 456L)
+        assertEquals(listOf(0, 1), savedFragments.map { it.fragmentIndex })
+        assertEquals(listOf(listOf(0, 1, 2), listOf(1, 1, 2)), savedFragments.map { it.fragmentData.toList() })
+        assertEquals(201L, dao.getTransfer(123L, 456L)?.lastFragmentAt)
+    }
+
+    @Test
+    fun concurrentIdenticalFragmentArrivalsPersistOnlyOneCopy() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 1,
+            encodedSize = 3,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 100L,
+            lastFragmentAt = 100L,
+        )
+        val fragment = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = 100L,
+        )
+
+        val results = List(2) {
+            async {
+                dao.saveTransferWithFragment(
+                    transfer.copy(updatedAt = 200L, lastFragmentAt = 200L),
+                    fragment.copy(updatedAt = 200L),
+                )
+            }
+        }.awaitAll()
+
+        assertEquals(1, results.count { it > 0L })
+        assertEquals(1, results.count { it == 0L })
+        val savedFragments = dao.getFragments(123L, 456L)
+        assertEquals(1, savedFragments.size)
+        assertTrue(fragment.fragmentData.contentEquals(savedFragments.single().fragmentData))
+        assertEquals(200L, dao.getTransfer(123L, 456L)?.lastFragmentAt)
+    }
+
+    @Test
     fun completeIncomingTransferPublishesImageAndCompletesTransferAtomically() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
