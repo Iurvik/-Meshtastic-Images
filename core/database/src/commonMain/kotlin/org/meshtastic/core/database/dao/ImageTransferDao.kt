@@ -371,7 +371,6 @@ interface ImageTransferDao {
             current.fragmentCount != expectedTransfer.fragmentCount ||
             current.encodedSize != expectedTransfer.encodedSize ||
             current.imageCrc32 != expectedTransfer.imageCrc32 ||
-            current.lastFragmentAt != expectedTransfer.lastFragmentAt ||
             current.recoveryRound != round || current.requestedMask != requestedMask
         ) return 0
         updateTransfer(current.copy(

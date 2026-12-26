@@ -824,14 +824,20 @@ abstract class CommonImageTransferDaoTest {
 
         assertEquals(1, dao.claimIncomingRecoveryRound(transfer, 1, 0b011, 20L))
         assertEquals(0, dao.releaseIncomingRecoveryRound(transfer, 1, 0b001, 0, 21L))
-        assertEquals(0, dao.releaseIncomingRecoveryRound(transfer.copy(lastFragmentAt = 11L), 1, 0b011, 0, 22L))
-        assertEquals(1, dao.releaseIncomingRecoveryRound(transfer, 1, 0b011, 0, 22L))
-        assertEquals(0, dao.getTransfer(123L, 456L)?.recoveryRound)
-        assertEquals(0, dao.getTransfer(123L, 456L)?.requestedMask)
 
-        assertEquals(1, dao.claimIncomingRecoveryRound(transfer, 1, 0b101, 23L))
-        assertEquals(1, dao.claimIncomingRecoveryRound(transfer, 2, 0b010, 24L))
-        assertEquals(0, dao.releaseIncomingRecoveryRound(transfer, 1, 0b101, 0, 25L))
+        // A new fragment may arrive after the request was reserved but before its explicit radio rejection.
+        // The same reservation is still safe to roll back; preserve the newer fragment timestamp.
+        val updatedByFragment = transfer.copy(updatedAt = 21L, lastFragmentAt = 21L)
+        dao.updateTransfer(updatedByFragment)
+        assertEquals(1, dao.releaseIncomingRecoveryRound(transfer, 1, 0b011, 0, 22L))
+        val released = requireNotNull(dao.getTransfer(123L, 456L))
+        assertEquals(0, released.recoveryRound)
+        assertEquals(0, released.requestedMask)
+        assertEquals(21L, released.lastFragmentAt)
+
+        assertEquals(1, dao.claimIncomingRecoveryRound(released, 1, 0b101, 23L))
+        assertEquals(1, dao.claimIncomingRecoveryRound(released, 2, 0b010, 24L))
+        assertEquals(0, dao.releaseIncomingRecoveryRound(released, 1, 0b101, 0, 25L))
         assertEquals(2, dao.getTransfer(123L, 456L)?.recoveryRound)
         assertEquals(0b010, dao.getTransfer(123L, 456L)?.requestedMask)
     }
