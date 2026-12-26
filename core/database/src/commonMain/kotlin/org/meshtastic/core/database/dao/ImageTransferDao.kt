@@ -343,7 +343,7 @@ interface ImageTransferDao {
     @Query("DELETE FROM image_transfer WHERE sender_node = :senderNode AND image_id = :imageId")
     suspend fun deleteTransfer(senderNode: Long, imageId: Long): Int
 
-    @Query("DELETE FROM image_transfer WHERE updated_at < :cutoff")
+    @Query("DELETE FROM image_transfer WHERE is_outgoing = 0 AND updated_at < :cutoff")
     suspend fun deleteExpiredTransfers(cutoff: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)

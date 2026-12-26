@@ -181,8 +181,11 @@ abstract class CommonImageTransferDaoTest {
         dao.insertTransfer(transfer(imageId = 1L, updatedAt = 99L))
         dao.insertTransfer(transfer(imageId = 2L, updatedAt = 100L))
         dao.insertTransfer(transfer(imageId = 3L, updatedAt = 101L))
+        val oldOutgoing = transfer(imageId = 4L, updatedAt = 99L).copy(isOutgoing = true)
+        dao.insertTransfer(oldOutgoing)
         dao.insertFragmentIgnore(fragment(imageId = 1L, updatedAt = 99L))
         dao.insertFragmentIgnore(fragment(imageId = 3L, updatedAt = 101L))
+        dao.insertFragmentIgnore(fragment(imageId = 4L, updatedAt = 99L))
 
         assertEquals(1, dao.deleteExpiredTransfers(cutoff = 100L))
         assertEquals(null, dao.getTransfer(123L, 1L))
@@ -190,6 +193,8 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(100L, dao.getTransfer(123L, 2L)?.updatedAt)
         assertEquals(101L, dao.getTransfer(123L, 3L)?.updatedAt)
         assertEquals(1, dao.getFragments(123L, 3L).size)
+        assertEquals(oldOutgoing, dao.getTransfer(123L, 4L))
+        assertEquals(1, dao.getFragments(123L, 4L).size)
     }
 
     @Test
