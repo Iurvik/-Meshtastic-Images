@@ -122,6 +122,7 @@ data class ImageTransferFragmentEntity(
 ) {
     companion object {
         const val STATUS_PENDING = "PENDING"
+        const val STATUS_DISPATCHING = "DISPATCHING"
         const val STATUS_DISPATCHED = "DISPATCHED"
         const val STATUS_RECEIVED = "RECEIVED"
         const val STATUS_REJECTED = "REJECTED"

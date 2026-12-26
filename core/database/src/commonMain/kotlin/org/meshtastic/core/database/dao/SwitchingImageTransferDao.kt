@@ -68,6 +68,20 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
     ): List<ImageTransferFragmentEntity> =
         dbManager.withReadDb { it.imageTransferDao().getPendingOutgoingFragments(senderNode, imageId, status) }
 
+    override suspend fun claimFragmentForDispatch(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        updatedAt: Long,
+        pendingStatus: String,
+        dispatchingStatus: String,
+    ): Int =
+        dbManager.withDb {
+            it.imageTransferDao().claimFragmentForDispatch(
+                senderNode, imageId, fragmentIndex, updatedAt, pendingStatus, dispatchingStatus,
+            )
+        } ?: 0
+
     override suspend fun recordFragmentQueueReceipt(
         senderNode: Long,
         imageId: Long,
