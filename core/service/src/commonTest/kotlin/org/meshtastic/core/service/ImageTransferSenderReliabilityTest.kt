@@ -190,6 +190,22 @@ class ImageTransferSenderReliabilityTest {
     }
 
     @Test
+    fun enqueueAndAwaitReturnsOnlyAfterTheDurableReservationCompletes() = runTest {
+        val serviceScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val queue = ImageTransferPersistenceQueue(serviceScope)
+        var committed = false
+
+        val result = queue.enqueueAndAwait {
+            committed = true
+            "reserved"
+        }
+
+        assertEquals("reserved", result)
+        assertEquals(true, committed)
+        serviceScope.cancel()
+    }
+
+    @Test
     fun persistenceOutlivesRadioSessionAndReplacementWaitsForIt() = runTest {
         val serviceScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val queue = ImageTransferPersistenceQueue(serviceScope)

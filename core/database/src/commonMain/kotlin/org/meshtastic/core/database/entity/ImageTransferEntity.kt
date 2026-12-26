@@ -104,7 +104,7 @@ data class ImageTransferFragmentEntity(
     @ColumnInfo(name = "fragment_data")
     val fragmentData: ByteArray,
 
-    /** PENDING, DISPATCHED, RECEIVED, or REJECTED. */
+    /** PENDING, DISPATCHING, DISPATCHED, RECEIVED, or REJECTED. */
     @ColumnInfo(name = "status")
     val status: String,
 

@@ -4,6 +4,7 @@
  */
 package org.meshtastic.core.service
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -29,6 +30,25 @@ internal class ImageTransferPersistenceQueue(private val serviceScope: Coroutine
             }
         }
     }
+
+    /**
+     * Runs a durable prerequisite in the service scope and waits until it commits.
+     * Caller cancellation cannot let the radio worker proceed before the reservation is stored.
+     */
+    suspend fun <T> enqueueAndAwait(operation: suspend () -> T): T =
+        kotlinx.coroutines.withContext(NonCancellable) {
+            val result = CompletableDeferred<T>()
+            serviceScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    mutex.withLock {
+                        result.complete(retryImageTransferPersistence(operation = operation))
+                    }
+                } catch (error: Throwable) {
+                    result.completeExceptionally(error)
+                }
+            }
+            result.await()
+        }
 
     suspend fun awaitIdle() {
         mutex.withLock { }

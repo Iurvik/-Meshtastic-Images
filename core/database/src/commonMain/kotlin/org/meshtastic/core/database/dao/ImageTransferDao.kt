@@ -89,6 +89,25 @@ interface ImageTransferDao {
         status: String = ImageTransferFragmentEntity.STATUS_PENDING,
     ): List<ImageTransferFragmentEntity>
 
+    /**
+     * Durably reserves a pending outgoing fragment before handing it to the SDK.
+     * A process crash after this transition is treated as an ambiguous dispatch and is
+     * deliberately excluded from the normal pending-send loop.
+     */
+    @Query(
+        "UPDATE image_transfer_fragment SET status = :dispatchingStatus, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND fragment_index = :fragmentIndex " +
+            "AND status = :pendingStatus",
+    )
+    suspend fun claimFragmentForDispatch(
+        senderNode: Long,
+        imageId: Long,
+        fragmentIndex: Int,
+        updatedAt: Long,
+        pendingStatus: String = ImageTransferFragmentEntity.STATUS_PENDING,
+        dispatchingStatus: String = ImageTransferFragmentEntity.STATUS_DISPATCHING,
+    ): Int
+
     @Query(
         "UPDATE image_transfer_fragment SET queue_receipt = :queueReceipt, updated_at = :updatedAt " +
             "WHERE sender_node = :senderNode AND image_id = :imageId AND fragment_index = :fragmentIndex",

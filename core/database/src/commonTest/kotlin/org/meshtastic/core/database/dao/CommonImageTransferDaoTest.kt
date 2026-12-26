@@ -31,6 +31,57 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun dispatchReservationIsDurableAndStillAvailableToPeerRecovery() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 1,
+            encodedSize = 3,
+            imageCrc32 = 789L,
+            isOutgoing = true,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 100L,
+            lastFragmentAt = 100L,
+        )
+        val fragment = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_PENDING,
+            updatedAt = 100L,
+        )
+        dao.insertOutgoingTransfer(transfer, listOf(fragment))
+
+        assertEquals(1, dao.getPendingOutgoingFragments(123L, 456L).size)
+        assertEquals(1, dao.claimFragmentForDispatch(123L, 456L, 0, updatedAt = 200L))
+        assertEquals(
+            ImageTransferFragmentEntity.STATUS_DISPATCHING,
+            dao.getFragment(123L, 456L, 0)?.status,
+        )
+        assertEquals(0, dao.getPendingOutgoingFragments(123L, 456L).size)
+        assertEquals(0, dao.claimFragmentForDispatch(123L, 456L, 0, updatedAt = 300L))
+
+        // A receiver that observed an incomplete transfer can still explicitly request this fragment.
+        assertEquals(
+            1,
+            dao.claimRecoveryFragments(
+                senderNode = 123L,
+                imageId = 456L,
+                requesterNode = 789L,
+                round = 1,
+                requestedMask = 0b1,
+                updatedAt = 400L,
+            ),
+        )
+        assertEquals(0b1, dao.getRecoveryRequest(123L, 456L, 789L)?.requestedMask)
+    }
+
+    @Test
     fun incomingAdmissionQuotaRejectsNewTransfersButKeepsExistingTransfersWritable() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db

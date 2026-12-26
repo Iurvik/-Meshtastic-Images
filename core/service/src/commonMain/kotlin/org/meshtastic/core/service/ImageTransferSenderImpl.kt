@@ -220,6 +220,21 @@ class ImageTransferSenderImpl(
                 }
                 continue
             }
+            // Persist the reservation before the SDK can accept or dispatch the packet.
+            // If the process dies at any point after this commit, the fragment cannot be
+            // mistaken for a never-attempted PENDING fragment on the next process start.
+            val reserved = persistenceQueue.enqueueAndAwait {
+                databaseProvider.withDbForAddress(session.address) { db ->
+                    db.imageTransferDao().claimFragmentForDispatch(
+                        transfer.senderNode,
+                        transfer.imageId,
+                        fragment.fragmentIndex,
+                        nowMillis,
+                    ) > 0
+                } ?: error("No active database while reserving image fragment dispatch")
+            }
+            if (!reserved) continue
+
             val packet = buildPacket(client, nodeNum, payload, ContactKey(transfer.contactKey).channel)
             val pacedDispatch = imageTransferPacketPacer.withPacedDispatch {
                 val handle = try {
@@ -269,10 +284,12 @@ class ImageTransferSenderImpl(
             }
             val handle = pacedDispatch.value
             if (handle == null) {
+                setFragmentPending(session.address, transfer, fragment)
                 delay(RETRY_DELAY_MILLIS)
                 continue
             }
             if (!pacedDispatch.admitted) {
+                setFragmentPending(session.address, transfer, fragment)
                 delay(RETRY_DELAY_MILLIS)
                 continue
             }
