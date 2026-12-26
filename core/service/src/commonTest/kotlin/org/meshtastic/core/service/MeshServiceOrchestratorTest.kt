@@ -27,6 +27,7 @@ import dev.mokkery.mock
 import dev.mokkery.verify
 import dev.mokkery.verify.VerifyMode.Companion.exactly
 import dev.mokkery.verifySuspend
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -134,6 +135,33 @@ class MeshServiceOrchestratorTest {
 
         orchestrator.stop()
         assertFalse(orchestrator.isRunning)
+    }
+
+    @Test
+    fun restartWaitsForPreviousDisconnectBeforeConnectingAgain() = runTest {
+        val disconnectStarted = CompletableDeferred<Unit>()
+        val allowDisconnectToFinish = CompletableDeferred<Unit>()
+        everySuspend { radioInterfaceService.disconnect() } calls
+            {
+                disconnectStarted.complete(Unit)
+                allowDisconnectToFinish.await()
+            }
+        val orchestrator = createOrchestrator()
+
+        orchestrator.start()
+        verify(exactly(1)) { radioInterfaceService.connect() }
+
+        orchestrator.stop()
+        disconnectStarted.await()
+
+        // A rapid restart must not connect while the old session is still disconnecting.
+        orchestrator.start()
+        verify(exactly(1)) { radioInterfaceService.connect() }
+
+        allowDisconnectToFinish.complete(Unit)
+        verify(exactly(2)) { radioInterfaceService.connect() }
+
+        orchestrator.stop()
     }
 
     @Test
