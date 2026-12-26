@@ -21,6 +21,25 @@ class ImageTransferQueueRoutingTest {
     }
 
     @Test
+    fun queueRequiresFreshIdentityFromTheCapturedSession() {
+        val session = RadioSessionContext(generation = 8L, address = "radio-b")
+        val staleIdentity = org.meshtastic.core.repository.ConnectionIdentity(
+            sessionGeneration = 7L,
+            address = "radio-a",
+            nodeNum = 123,
+            deviceId = null,
+        )
+        val freshIdentity = staleIdentity.copy(
+            sessionGeneration = 8L,
+            address = "radio-b",
+            nodeNum = 456,
+        )
+
+        assertEquals(null, localNodeNumForImageSessionIdentity(session, staleIdentity))
+        assertEquals(456, localNodeNumForImageSessionIdentity(session, freshIdentity))
+    }
+
+    @Test
     fun broadcastConversationRetainsItsChannel() {
         assertEquals(3, imageTransferChannel("3^all"))
     }

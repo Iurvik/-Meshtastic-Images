@@ -49,7 +49,9 @@ class ImageTransferQueueRepositoryImpl(
             "No active radio session is available for image transfer"
         }
         check(radioInterfaceService.isSessionActive(session)) { "Radio session is no longer active" }
-        val localNode = requireNotNull(nodeManager.myNodeNum.value) { "Local node identity is not ready" }
+        val localNode = requireNotNull(
+            localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value),
+        ) { "Local node identity is not ready for the active radio session" }
         check(
             isImageTransferQueueSessionCurrent(
                 session,
