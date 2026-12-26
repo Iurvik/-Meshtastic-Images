@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.meshtastic.sdk.QueueReceipt
 
 class ImageTransferRecoveryTest {
     @Test
@@ -266,6 +267,14 @@ class ImageTransferRecoveryTest {
 
         assertEquals(0b0101, result.getValue(key).missingMask)
         assertEquals(100L, result.getValue(key).observedAt)
+    }
+
+    @Test
+    fun onlyExplicitNegativeReceiptsReleaseRecoveryFragmentReservations() {
+        assertTrue(isImageRecoveryFragmentRetryable(QueueReceipt.Rejected))
+        assertTrue(isImageRecoveryFragmentRetryable(QueueReceipt.NotDispatched))
+        assertFalse(isImageRecoveryFragmentRetryable(QueueReceipt.Accepted))
+        assertFalse(isImageRecoveryFragmentRetryable(QueueReceipt.Unconfirmed))
     }
 
 }

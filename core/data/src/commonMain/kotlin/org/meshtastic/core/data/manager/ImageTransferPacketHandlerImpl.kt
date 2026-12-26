@@ -47,6 +47,7 @@ import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
 import org.meshtastic.sdk.PacedMessageHandle
+import org.meshtastic.sdk.QueueReceipt
 
 /** Persists validated incoming image fragments without involving the text-message repository. */
 @SingleIn(AppScope::class)
@@ -738,10 +739,16 @@ class ImageTransferPacketHandlerImpl(
                 unsentMask = unsentMask and fragmentBit.inv()
                 try {
                     // Queue receipts are local transport information, never remote delivery acknowledgements.
-                    handle.awaitQueueReceipt()
+                    val receipt = handle.awaitQueueReceipt()
+                    if (isImageRecoveryFragmentRetryable(receipt)) {
+                        // Explicit local rejection means this fragment was not accepted by the radio.
+                        // Release its reservation so a repeated request in this round can retry it.
+                        unsentMask = unsentMask or fragmentBit
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (exception: Exception) {
+                    // An unavailable receipt is ambiguous; keep the reservation to avoid blind duplicates.
                     Logger.w(exception) { "Recovery fragment queue receipt unavailable" }
                 }
             }
@@ -1052,3 +1059,7 @@ internal fun localNodeNumForImageSessionIdentity(
 ): Int? = identity
     ?.takeIf { it.address == session.address && it.sessionGeneration == session.generation }
     ?.nodeNum
+
+/** Only explicit negative radio receipts make a recovery fragment safe to retry in this round. */
+internal fun isImageRecoveryFragmentRetryable(receipt: QueueReceipt): Boolean =
+    receipt == QueueReceipt.Rejected || receipt == QueueReceipt.NotDispatched
