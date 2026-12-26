@@ -796,7 +796,7 @@ abstract class CommonImageTransferDaoTest {
         assertTrue(results.all { it > 0L })
         val savedFragments = dao.getFragments(123L, 456L)
         assertEquals(listOf(0, 1), savedFragments.map { it.fragmentIndex })
-        assertEquals(listOf(listOf(0, 1, 2), listOf(1, 1, 2)), savedFragments.map { it.fragmentData.toList() })
+        assertEquals(listOf(listOf(0.toByte(), 1.toByte(), 2.toByte()), listOf(1.toByte(), 1.toByte(), 2.toByte())), savedFragments.map { it.fragmentData.toList() })
         assertEquals(201L, dao.getTransfer(123L, 456L)?.lastFragmentAt)
     }
 
