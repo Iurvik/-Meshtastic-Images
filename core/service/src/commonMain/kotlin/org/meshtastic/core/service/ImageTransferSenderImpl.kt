@@ -128,6 +128,15 @@ class ImageTransferSenderImpl(
     }
 
     private suspend fun drainSession(session: RadioSessionContext) {
+        // The previous radio session has fully stopped before this worker starts. Any remaining
+        // DISPATCHING rows therefore belong to an interrupted attempt (including process death).
+        // Receiver-side fragment persistence is idempotent, so requeueing closes the crash window
+        // where the reservation committed but the first packet never reached the mesh.
+        persistenceQueue.awaitIdle()
+        databaseProvider.withDbForAddress(session.address) { db ->
+            db.imageTransferDao().recoverInterruptedDispatches(nowMillis)
+        } ?: return
+
         sessionLoop@ while (radioInterfaceService.isSessionActive(session)) {
             // Wait for an earlier session's app-lifetime write before reading PENDING fragments.
             persistenceQueue.awaitIdle()

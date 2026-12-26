@@ -95,7 +95,7 @@ interface ImageTransferDao {
      * deliberately excluded from the normal pending-send loop.
      */
     @Query(
-        "UPDATE image_transfer_fragment SET status = :dispatchingStatus, updated_at = :updatedAt " +
+        "UPDATE image_transfer_fragment SET status = :dispatchingStatus, queue_receipt = NULL, updated_at = :updatedAt " +
             "WHERE sender_node = :senderNode AND image_id = :imageId AND fragment_index = :fragmentIndex " +
             "AND status = :pendingStatus",
     )
@@ -106,6 +106,21 @@ interface ImageTransferDao {
         updatedAt: Long,
         pendingStatus: String = ImageTransferFragmentEntity.STATUS_PENDING,
         dispatchingStatus: String = ImageTransferFragmentEntity.STATUS_DISPATCHING,
+    ): Int
+
+    /**
+     * Requeues reservations left by a previous radio session/process before that session ended.
+     * Duplicate fragment delivery is idempotent at the receiver, so retrying an interrupted
+     * reservation prevents an image from becoming permanently stranded before its first packet.
+     */
+    @Query(
+        "UPDATE image_transfer_fragment SET status = :pendingStatus, queue_receipt = NULL, updated_at = :updatedAt " +
+            "WHERE status = :dispatchingStatus",
+    )
+    suspend fun recoverInterruptedDispatches(
+        updatedAt: Long,
+        dispatchingStatus: String = ImageTransferFragmentEntity.STATUS_DISPATCHING,
+        pendingStatus: String = ImageTransferFragmentEntity.STATUS_PENDING,
     ): Int
 
     @Query(

@@ -246,6 +246,39 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun interruptedDispatchReservationsAreRequeuedWithoutTouchingDispatchedFragments() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L, imageId = 456L, fragmentCount = 2, encodedSize = 6,
+            imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+            createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+        )
+        val fragments = (0..1).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte(), 2, 3),
+                status = ImageTransferFragmentEntity.STATUS_PENDING,
+                updatedAt = 10L,
+            )
+        }
+        dao.insertOutgoingTransfer(transfer, fragments)
+        assertEquals(1, dao.claimFragmentForDispatch(123L, 456L, 0, 20L))
+        dao.recordFragmentDispatch(
+            123L, 456L, 1, ImageTransferFragmentEntity.STATUS_DISPATCHED, 21L, "CONFIRMED", 21L,
+        )
+
+        assertEquals(1, dao.recoverInterruptedDispatches(updatedAt = 30L))
+        assertEquals(ImageTransferFragmentEntity.STATUS_PENDING, dao.getFragment(123L, 456L, 0)?.status)
+        assertEquals(null, dao.getFragment(123L, 456L, 0)?.queueReceipt)
+        assertEquals(ImageTransferFragmentEntity.STATUS_DISPATCHED, dao.getFragment(123L, 456L, 1)?.status)
+        assertEquals("CONFIRMED", dao.getFragment(123L, 456L, 1)?.queueReceipt)
+        assertEquals(30L, dao.getFragment(123L, 456L, 0)?.updatedAt)
+        assertEquals(0, dao.recoverInterruptedDispatches(updatedAt = 40L))
+    }
+
+    @Test
     fun savingAnotherFragmentPreservesPersistedRecoveryAndDispatchState() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db

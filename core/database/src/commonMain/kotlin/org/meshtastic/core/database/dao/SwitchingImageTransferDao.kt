@@ -82,6 +82,9 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
             )
         } ?: 0
 
+    override suspend fun recoverInterruptedDispatches(updatedAt: Long): Int =
+        dbManager.withDb { it.imageTransferDao().recoverInterruptedDispatches(updatedAt) } ?: 0
+
     override suspend fun recordFragmentQueueReceipt(
         senderNode: Long,
         imageId: Long,
