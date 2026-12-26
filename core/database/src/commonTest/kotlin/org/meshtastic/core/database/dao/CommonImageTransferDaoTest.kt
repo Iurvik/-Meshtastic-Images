@@ -802,7 +802,16 @@ abstract class CommonImageTransferDaoTest {
 
         assertTrue(dao.completeIncomingTransfer(123L, 456L, transfer, fragments, image, 300L))
         assertEquals(ImageTransferEntity.STATE_COMPLETE, dao.getTransfer(123L, 456L)?.state)
-        assertEquals(image, dao.getCompletedImage(image.imageId, image.fromNum))
+        val savedImage = requireNotNull(dao.getCompletedImage(image.imageId, image.fromNum))
+        assertEquals(image.imageId, savedImage.imageId)
+        assertEquals(image.contactKey, savedImage.contactKey)
+        assertEquals(image.fromNum, savedImage.fromNum)
+        assertEquals(image.toNum, savedImage.toNum)
+        assertEquals(image.receivedTime, savedImage.receivedTime)
+        assertEquals(image.isOutgoing, savedImage.isOutgoing)
+        assertEquals(image.width, savedImage.width)
+        assertEquals(image.height, savedImage.height)
+        assertTrue(image.imageData.contentEquals(savedImage.imageData))
     }
 
     @Test
@@ -894,7 +903,16 @@ abstract class CommonImageTransferDaoTest {
             dao.completeIncomingTransfer(123L, 456L, transfer, listOf(fragment), attemptedImage, 300L)
         }
         assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, dao.getTransfer(123L, 456L)?.state)
-        assertEquals(existingImage, dao.getCompletedImage(existingImage.imageId, existingImage.fromNum))
+        val savedImage = requireNotNull(dao.getCompletedImage(existingImage.imageId, existingImage.fromNum))
+        assertEquals(existingImage.imageId, savedImage.imageId)
+        assertEquals(existingImage.contactKey, savedImage.contactKey)
+        assertEquals(existingImage.fromNum, savedImage.fromNum)
+        assertEquals(existingImage.toNum, savedImage.toNum)
+        assertEquals(existingImage.receivedTime, savedImage.receivedTime)
+        assertEquals(existingImage.isOutgoing, savedImage.isOutgoing)
+        assertEquals(existingImage.width, savedImage.width)
+        assertEquals(existingImage.height, savedImage.height)
+        assertTrue(existingImage.imageData.contentEquals(savedImage.imageData))
     }
 
 }
