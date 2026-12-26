@@ -92,6 +92,57 @@ class ImageTransferSenderReliabilityTest {
     }
 
     @Test
+    fun cancellationDuringAdmissionWaitsForDispatchAndPersistsBeforePropagating() = runTest {
+        val admission = CompletableDeferred<Boolean>()
+        val dispatch = CompletableDeferred<Boolean>()
+        var persisted = false
+
+        val sender = launch {
+            awaitImageAdmissionOrPersistOnCancellation(
+                awaitAdmission = { admission.await() },
+                awaitDispatch = { dispatch.await() },
+                persistDispatched = { persisted = true },
+            )
+        }
+        runCurrent()
+        sender.cancel()
+        runCurrent()
+        assertEquals(false, sender.isCompleted)
+
+        admission.complete(true)
+        runCurrent()
+        assertEquals(false, sender.isCompleted)
+        dispatch.complete(true)
+        runCurrent()
+
+        assertEquals(true, persisted)
+        assertEquals(true, sender.isCancelled)
+    }
+
+    @Test
+    fun cancellationDuringAdmissionDoesNotPersistWhenSdkRejectsBeforeAdmission() = runTest {
+        val admission = CompletableDeferred<Boolean>()
+        val dispatch = CompletableDeferred<Boolean>()
+        var persisted = false
+
+        val sender = launch {
+            awaitImageAdmissionOrPersistOnCancellation(
+                awaitAdmission = { admission.await() },
+                awaitDispatch = { dispatch.await() },
+                persistDispatched = { persisted = true },
+            )
+        }
+        runCurrent()
+        sender.cancel()
+        runCurrent()
+        admission.complete(false)
+        runCurrent()
+
+        assertEquals(false, persisted)
+        assertEquals(true, sender.isCancelled)
+    }
+
+    @Test
     fun cancellationDuringDispatchPersistsAmbiguousOutcomeBeforePropagating() = runTest {
         var persisted = false
         assertFailsWith<CancellationException> {

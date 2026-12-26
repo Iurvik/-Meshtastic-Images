@@ -79,6 +79,23 @@ internal suspend fun awaitImageDispatchOrPersistOnCancellation(
 }
 
 /**
+ * If session cancellation interrupts admission waiting, the SDK-owned send may still progress.
+ * Resolve its admission and dispatch outcome before allowing a replacement session to read PENDING.
+ */
+internal suspend fun awaitImageAdmissionOrPersistOnCancellation(
+    awaitAdmission: suspend () -> Boolean,
+    awaitDispatch: suspend () -> Boolean,
+    persistDispatched: suspend () -> Unit,
+): Boolean = try {
+    awaitAdmission()
+} catch (cancelled: CancellationException) {
+    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        if (awaitAdmission() && awaitDispatch()) persistDispatched()
+    }
+    throw cancelled
+}
+
+/**
  * Drains persisted outgoing image fragments through the SDK's paced transport.
  *
  * There is exactly one loop per active radio session. A fragment is marked dispatched only after the SDK confirms that
@@ -218,7 +235,17 @@ class ImageTransferSenderImpl(
                     value = null, admitted = false, dispatched = false,
                 )
 
-                if (!awaitAdmission(handle)) {
+                val admitted = awaitImageAdmissionOrPersistOnCancellation(
+                    awaitAdmission = { awaitAdmission(handle) },
+                    awaitDispatch = { handle.awaitDispatch() },
+                    persistDispatched = {
+                        val dispatchedAt = nowMillis
+                        persistenceQueue.enqueue {
+                            persistDispatch(session.address, transfer, fragment, dispatchedAt)
+                        }
+                    },
+                )
+                if (!admitted) {
                     return@withPacedDispatch ImageTransferPacedDispatch(
                         value = handle, admitted = false, dispatched = false,
                     )
