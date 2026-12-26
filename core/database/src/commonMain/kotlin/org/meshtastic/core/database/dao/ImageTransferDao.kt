@@ -416,13 +416,17 @@ interface ImageTransferDao {
         updatedAt: Long,
     ): Boolean {
         val current = getTransfer(senderNode, imageId) ?: return false
-        if (current.isOutgoing) return false
-        if (current.state == ImageTransferEntity.STATE_COMPLETE) return getCompletedImage(image.imageId, image.fromNum) != null
-        if (current.state != ImageTransferEntity.STATE_IN_PROGRESS) return false
-        if (current.fragmentCount != expectedTransfer.fragmentCount ||
+        // A sender/image key can be reused after cleanup. Match immutable transfer identity
+        // before accepting an assembly snapshot, even when the replacement has identical bytes.
+        if (current.isOutgoing != expectedTransfer.isOutgoing ||
+            current.contactKey != expectedTransfer.contactKey ||
+            current.createdAt != expectedTransfer.createdAt ||
+            current.fragmentCount != expectedTransfer.fragmentCount ||
             current.encodedSize != expectedTransfer.encodedSize ||
             current.imageCrc32 != expectedTransfer.imageCrc32
         ) return false
+        if (current.state == ImageTransferEntity.STATE_COMPLETE) return getCompletedImage(image.imageId, image.fromNum) != null
+        if (current.state != ImageTransferEntity.STATE_IN_PROGRESS) return false
 
         val stored = getFragments(senderNode, imageId)
         if (stored.size != current.fragmentCount || expectedFragments.size != stored.size) return false
