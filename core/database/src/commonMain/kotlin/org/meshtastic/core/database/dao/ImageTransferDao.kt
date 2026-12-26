@@ -300,8 +300,14 @@ interface ImageTransferDao {
         updatedAt: Long,
     ): Int {
         val current = getTransfer(expectedTransfer.senderNode, expectedTransfer.imageId) ?: return 0
-        if (current != expectedTransfer || current.isOutgoing ||
-            current.state != ImageTransferEntity.STATE_IN_PROGRESS || current.recoveryRound >= round
+        if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+            current.createdAt != expectedTransfer.createdAt ||
+            current.contactKey != expectedTransfer.contactKey ||
+            current.fragmentCount != expectedTransfer.fragmentCount ||
+            current.encodedSize != expectedTransfer.encodedSize ||
+            current.imageCrc32 != expectedTransfer.imageCrc32 ||
+            current.lastFragmentAt != expectedTransfer.lastFragmentAt ||
+            current.recoveryRound >= round
         ) return 0
         updateTransfer(current.copy(
             recoveryRound = round,
