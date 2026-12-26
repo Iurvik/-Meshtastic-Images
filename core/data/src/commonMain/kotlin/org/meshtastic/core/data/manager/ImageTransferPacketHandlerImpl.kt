@@ -221,10 +221,17 @@ class ImageTransferPacketHandlerImpl(
             ) {
                 incomingPersistenceMutex.withLock {
                     var terminalConflict = false
+                    var conflictSnapshot: Pair<ImageTransferEntity, List<ImageTransferFragmentEntity>>? = null
                     try {
                         val savedTransferId = retryIncomingImagePersistence {
                             databaseProvider.withDbForAddress(address) { db ->
-                                db.imageTransferDao().saveTransferWithFragment(transfer, storedFragment)
+                                val dao = db.imageTransferDao()
+                                // Capture the exact pre-write identity so a rejected stale packet cannot
+                                // mark a replacement transfer conflicted after cleanup/re-admission.
+                                conflictSnapshot = dao.getTransfer(senderNode, fragment.imageId)
+                                    ?.takeIf { !it.isOutgoing && it.state == ImageTransferEntity.STATE_IN_PROGRESS }
+                                    ?.let { it to dao.getFragments(senderNode, fragment.imageId) }
+                                dao.saveTransferWithFragment(transfer, storedFragment)
                             } ?: throw IllegalStateException("No active database for incoming image fragment")
                         }
                         if (savedTransferId == INCOMING_TRANSFER_ADMISSION_REJECTED) {
@@ -234,15 +241,18 @@ class ImageTransferPacketHandlerImpl(
                             return@withLock
                         }
                     } catch (exception: IllegalArgumentException) {
-                        // Metadata or same-index byte conflicts are terminal for this transfer identity.
-                        retryIncomingImagePersistence {
-                            databaseProvider.withDbForAddress(address) { db ->
-                                db.imageTransferDao().markIncomingTransferConflict(
-                                        senderNode = senderNode,
-                                        imageId = fragment.imageId,
+                        // Only conflict the exact transfer snapshot that rejected this packet.
+                        // If cleanup/re-admission replaced it, the stale packet must have no effect.
+                        conflictSnapshot?.let { (expectedTransfer, expectedFragments) ->
+                            retryIncomingImagePersistence {
+                                databaseProvider.withDbForAddress(address) { db ->
+                                    db.imageTransferDao().markIncomingTransferConflictIfUnchanged(
+                                        expectedTransfer = expectedTransfer,
+                                        expectedFragments = expectedFragments,
                                         updatedAt = timestamp,
                                     )
-                            } ?: throw IllegalStateException("No active database while recording image conflict")
+                                } ?: throw IllegalStateException("No active database while recording image conflict")
+                            }
                         }
                         Logger.w(exception) {
                             "Conflicting image fragment for sender=$senderNode imageId=${fragment.imageId}"
