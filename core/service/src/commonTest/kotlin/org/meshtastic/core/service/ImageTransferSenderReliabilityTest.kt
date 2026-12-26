@@ -173,6 +173,47 @@ class ImageTransferSenderReliabilityTest {
 
 
     @Test
+    fun persistenceQueuePreservesFifoAndAwaitIdleWaitsForEveryQueuedWrite() = runTest {
+        val serviceScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val queue = ImageTransferPersistenceQueue(serviceScope)
+        val events = mutableListOf<String>()
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+
+        queue.enqueue {
+            events += "first-start"
+            firstStarted.complete(Unit)
+            releaseFirst.await()
+            events += "first-finished"
+        }
+        queue.enqueue { events += "second" }
+        queue.enqueue { events += "third" }
+        runCurrent()
+
+        assertEquals(true, firstStarted.isCompleted)
+        assertEquals(listOf("first-start"), events)
+
+        var idleReturned = false
+        val idleWaiter = launch {
+            queue.awaitIdle()
+            idleReturned = true
+        }
+        runCurrent()
+        assertEquals(false, idleReturned)
+
+        releaseFirst.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("first-start", "first-finished", "second", "third"),
+            events,
+        )
+        assertEquals(true, idleReturned)
+        assertEquals(true, idleWaiter.isCompleted)
+        serviceScope.cancel()
+    }
+
+    @Test
     fun permanentPersistenceFailureDoesNotHoldRadioSessionOpen() = runTest {
         val serviceScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val queue = ImageTransferPersistenceQueue(serviceScope)
