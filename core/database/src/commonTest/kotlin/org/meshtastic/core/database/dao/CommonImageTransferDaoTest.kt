@@ -11,6 +11,7 @@ package org.meshtastic.core.database.dao
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
 import org.meshtastic.core.database.getInMemoryDatabaseBuilder
@@ -756,5 +757,144 @@ abstract class CommonImageTransferDaoTest {
         assertEquals(0b010, dao.getTransfer(123L, 456L)?.requestedMask)
     }
 
+
+
+    @Test
+    fun completeIncomingTransferPublishesImageAndCompletesTransferAtomically() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 200L,
+            lastFragmentAt = 200L,
+        )
+        val fragments = (0..1).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L,
+                imageId = 456L,
+                fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte(), 1, 2),
+                status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+                updatedAt = 200L + index,
+            )
+        }
+        dao.insertTransfer(transfer)
+        dao.insertFragmentsIgnore(fragments)
+        val image = ImageMessageEntity(
+            imageId = 456,
+            contactKey = "0!123",
+            fromNum = 123,
+            toNum = 0,
+            receivedTime = 300L,
+            isOutgoing = false,
+            width = 2,
+            height = 1,
+            imageData = byteArrayOf(10, 20, 30),
+        )
+
+        assertTrue(dao.completeIncomingTransfer(123L, 456L, transfer, fragments, image, 300L))
+        assertEquals(ImageTransferEntity.STATE_COMPLETE, dao.getTransfer(123L, 456L)?.state)
+        assertEquals(image, dao.getCompletedImage(image.imageId, image.fromNum))
+    }
+
+    @Test
+    fun incompleteIncomingTransferDoesNotPublishImageOrBecomeComplete() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 2,
+            encodedSize = 6,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 200L,
+            lastFragmentAt = 200L,
+        )
+        val storedFragment = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(0, 1, 2),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = 200L,
+        )
+        val expectedFragments = listOf(
+            storedFragment,
+            storedFragment.copy(fragmentIndex = 1, fragmentData = byteArrayOf(1, 1, 2)),
+        )
+        dao.insertTransfer(transfer)
+        dao.insertFragmentIgnore(storedFragment)
+        val image = ImageMessageEntity(
+            imageId = 456,
+            contactKey = "0!123",
+            fromNum = 123,
+            toNum = 0,
+            receivedTime = 300L,
+            isOutgoing = false,
+            imageData = byteArrayOf(10, 20, 30),
+        )
+
+        assertEquals(false, dao.completeIncomingTransfer(123L, 456L, transfer, expectedFragments, image, 300L))
+        assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, dao.getTransfer(123L, 456L)?.state)
+        assertEquals(null, dao.getCompletedImage(image.imageId, image.fromNum))
+    }
+
+    @Test
+    fun conflictingExistingImageRollsBackIncomingTransferCompletion() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 1,
+            encodedSize = 3,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 200L,
+            lastFragmentAt = 200L,
+        )
+        val fragment = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = 200L,
+        )
+        val existingImage = ImageMessageEntity(
+            imageId = 456,
+            contactKey = "0!123",
+            fromNum = 123,
+            toNum = 0,
+            receivedTime = 250L,
+            isOutgoing = false,
+            imageData = byteArrayOf(9, 9, 9),
+        )
+        val attemptedImage = existingImage.copy(receivedTime = 300L, imageData = byteArrayOf(1, 2, 3))
+        dao.insertTransfer(transfer)
+        dao.insertFragmentIgnore(fragment)
+        db.imageMessageDao().insert(existingImage)
+
+        assertFailsWith<IllegalArgumentException> {
+            dao.completeIncomingTransfer(123L, 456L, transfer, listOf(fragment), attemptedImage, 300L)
+        }
+        assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, dao.getTransfer(123L, 456L)?.state)
+        assertEquals(existingImage, dao.getCompletedImage(existingImage.imageId, existingImage.fromNum))
+    }
 
 }
