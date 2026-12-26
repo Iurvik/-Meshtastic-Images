@@ -844,6 +844,50 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun staleAssemblyConflictCannotPoisonTransferRecreatedAfterCleanup() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val oldTransfer = ImageTransferEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentCount = 1,
+            encodedSize = 3,
+            imageCrc32 = 789L,
+            isOutgoing = false,
+            contactKey = "0!123",
+            createdAt = 100L,
+            updatedAt = 100L,
+            lastFragmentAt = 100L,
+        )
+        val oldFragment = ImageTransferFragmentEntity(
+            senderNode = 123L,
+            imageId = 456L,
+            fragmentIndex = 0,
+            fragmentData = byteArrayOf(1, 2, 3),
+            status = ImageTransferFragmentEntity.STATUS_RECEIVED,
+            updatedAt = 100L,
+        )
+        dao.insertTransfer(oldTransfer)
+        dao.insertFragmentIgnore(oldFragment)
+
+        // Cleanup removes the expired transfer; a new packet reuses its key before old assembly fails.
+        dao.deleteTransfer(123L, 456L)
+        val replacement = oldTransfer.copy(createdAt = 300L, updatedAt = 300L, lastFragmentAt = 300L)
+        val replacementFragment = oldFragment.copy(fragmentData = byteArrayOf(4, 5, 6), updatedAt = 300L)
+        dao.insertTransfer(replacement)
+        dao.insertFragmentIgnore(replacementFragment)
+
+        assertEquals(0, dao.markIncomingTransferConflictIfUnchanged(oldTransfer, listOf(oldFragment), 400L))
+        assertEquals(ImageTransferEntity.STATE_IN_PROGRESS, dao.getTransfer(123L, 456L)?.state)
+        assertTrue(
+            replacementFragment.fragmentData.contentEquals(
+                requireNotNull(dao.getFragment(123L, 456L, 0)).fragmentData,
+            ),
+        )
+    }
+
+    @Test
     fun completeIncomingTransferPublishesImageAndCompletesTransferAtomically() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db

@@ -333,9 +333,9 @@ class ImageTransferPacketHandlerImpl(
         } catch (exception: IllegalArgumentException) {
             retryIncomingImagePersistence {
                 databaseProvider.withDbForAddress(address) { db ->
-                    db.imageTransferDao().markIncomingTransferConflict(
-                        senderNode = senderNode,
-                        imageId = imageId,
+                    db.imageTransferDao().markIncomingTransferConflictIfUnchanged(
+                        expectedTransfer = transfer,
+                        expectedFragments = ordered,
                         updatedAt = nowMillis,
                     )
                 } ?: throw IllegalStateException("No active database while recording invalid image")

@@ -378,6 +378,33 @@ interface ImageTransferDao {
         conflictState: String = ImageTransferEntity.STATE_CONFLICT,
     ): Int
 
+    /**
+     * Marks a transfer conflicted only if the row and fragments still match the snapshot that failed assembly.
+     * A cleanup/re-admission race may reuse the same sender/image key; stale assembly work must not poison it.
+     */
+    @Transaction
+    suspend fun markIncomingTransferConflictIfUnchanged(
+        expectedTransfer: ImageTransferEntity,
+        expectedFragments: List<ImageTransferFragmentEntity>,
+        updatedAt: Long,
+    ): Int {
+        val current = getTransfer(expectedTransfer.senderNode, expectedTransfer.imageId) ?: return 0
+        if (current != expectedTransfer || current.isOutgoing ||
+            current.state != ImageTransferEntity.STATE_IN_PROGRESS
+        ) return 0
+
+        val stored = getFragments(expectedTransfer.senderNode, expectedTransfer.imageId)
+        if (stored.size != expectedFragments.size) return 0
+        if (stored.indices.any { index ->
+                val left = stored[index]
+                val right = expectedFragments[index]
+                left.fragmentIndex != right.fragmentIndex || !left.fragmentData.contentEquals(right.fragmentData)
+            }
+        ) return 0
+
+        return markIncomingTransferConflict(expectedTransfer.senderNode, expectedTransfer.imageId, updatedAt)
+    }
+
     /** Atomically publishes the rendered image and makes the transfer terminal. */
     @Transaction
     suspend fun completeIncomingTransfer(
