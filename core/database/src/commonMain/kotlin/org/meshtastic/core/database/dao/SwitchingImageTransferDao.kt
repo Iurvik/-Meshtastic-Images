@@ -285,6 +285,20 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
         )
     } ?: 0
 
+    /** Keep image publication and transfer completion inside one resolved database transaction. */
+    override suspend fun completeIncomingTransfer(
+        senderNode: Long,
+        imageId: Long,
+        expectedTransfer: ImageTransferEntity,
+        expectedFragments: List<ImageTransferFragmentEntity>,
+        image: ImageMessageEntity,
+        updatedAt: Long,
+    ): Boolean = dbManager.withDb {
+        it.imageTransferDao().completeIncomingTransfer(
+            senderNode, imageId, expectedTransfer, expectedFragments, image, updatedAt,
+        )
+    } ?: false
+
     override suspend fun markIncomingTransferComplete(
         senderNode: Long,
         imageId: Long,
