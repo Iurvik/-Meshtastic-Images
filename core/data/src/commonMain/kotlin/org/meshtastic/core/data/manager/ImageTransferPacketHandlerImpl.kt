@@ -295,8 +295,8 @@ class ImageTransferPacketHandlerImpl(
         } ?: return false
 
         val (transfer, fragments) = snapshot
+        val ordered = fragments.sortedBy { it.fragmentIndex }
         return try {
-            val ordered = fragments.sortedBy { it.fragmentIndex }
             require(ordered.map { it.fragmentIndex } == (0 until transfer.fragmentCount).toList()) {
                 "Incoming image fragment indexes are incomplete"
             }
