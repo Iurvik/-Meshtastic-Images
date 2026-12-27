@@ -54,6 +54,15 @@ jobs:
             --tests "org.meshtastic.core.service.MeshServiceOrchestratorTest" \
             --tests "org.meshtastic.core.service.ImageTransferSenderReliabilityTest"
 
+      - name: Upload service JVM test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-jvm-test-reports
+          path: core/service/build/test-results/jvmTest/*.xml
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run Room migration tests
         run: |
           ./gradlew :core:database:jvmTest \
