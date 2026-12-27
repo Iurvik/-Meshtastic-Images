@@ -201,6 +201,13 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
     ): ImageTransferRecoveryRequestEntity? =
         dbManager.withReadDb { it.imageTransferDao().getRecoveryRequest(senderNode, imageId, requesterNode) }
 
+    override suspend fun getAllRecoveryRequests(
+        senderNode: Long,
+        imageId: Long,
+    ): List<ImageTransferRecoveryRequestEntity> =
+        dbManager.withReadDb { it.imageTransferDao().getAllRecoveryRequests(senderNode, imageId) }
+
+
     override suspend fun insertRecoveryRequestIgnore(request: ImageTransferRecoveryRequestEntity): Long =
         dbManager.withDb { it.imageTransferDao().insertRecoveryRequestIgnore(request) } ?: -1L
 
@@ -221,6 +228,21 @@ class SwitchingImageTransferDao(private val dbManager: DatabaseProvider) : Image
                 senderNode, imageId, requesterNode, round, requestedMask, updatedAt,
             )
         } ?: 0
+
+    override suspend fun markRecoveryFragmentDispatched(
+        senderNode: Long,
+        imageId: Long,
+        requesterNode: Long,
+        round: Int,
+        fragmentBit: Int,
+        updatedAt: Long,
+    ): Int =
+        dbManager.withDb {
+            it.imageTransferDao().markRecoveryFragmentDispatched(
+                senderNode, imageId, requesterNode, round, fragmentBit, updatedAt,
+            )
+        } ?: 0
+
 
     override suspend fun releaseRecoveryFragments(
         senderNode: Long,

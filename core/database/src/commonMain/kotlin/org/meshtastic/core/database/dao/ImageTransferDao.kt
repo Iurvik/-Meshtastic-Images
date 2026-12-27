@@ -346,7 +346,7 @@ interface ImageTransferDao {
         // Once a newer round exists, a delayed failure callback from an older round is stale.
         if (requests.maxOfOrNull { it.round } != round) return 0
         val previous = requests.firstOrNull { it.round == round } ?: return 0
-        if (previous.requestedMask and releasedMask == 0) return 0
+        if ((previous.requestedMask or previous.dispatchedMask) and releasedMask == 0) return 0
         updateRecoveryRequest(
             previous.copy(
                 requestedMask = previous.requestedMask and releasedMask.inv(),
