@@ -160,7 +160,11 @@ class MeshServiceOrchestratorTest {
         // advance a cold-start coroutine waiting behind the disconnect mutex.
         val lifecycleDispatcher = StandardTestDispatcher(testScheduler)
         val lifecycleDispatchers =
-            CoroutineDispatchers(io = testDispatcher, main = testDispatcher, default = lifecycleDispatcher)
+            CoroutineDispatchers(
+                io = lifecycleDispatcher,
+                main = lifecycleDispatcher,
+                default = lifecycleDispatcher,
+            )
         val orchestrator = createOrchestrator(coroutineDispatchers = lifecycleDispatchers)
 
         orchestrator.start()
