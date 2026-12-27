@@ -244,10 +244,15 @@ interface ImageTransferDao {
 
         val previousRequests = getRecoveryRequests(senderNode, imageId, requesterNode)
         val latestRound = previousRequests.maxOfOrNull { it.round }
-        if (latestRound != null && round < latestRound) return 0
+        // The first request must start at round one. Thereafter a peer may retry its current
+        // round, or advance exactly one round; skipping ahead lets forged requests exhaust the
+        // receiver's bounded recovery budget before legitimate retries arrive.
+        if (round !in 1..3 || (latestRound == null && round != 1) ||
+            (latestRound != null && round !in latestRound..(latestRound + 1))
+        ) return 0
 
         // A reservation suppresses duplicates only within its own round. A later round must
-        // be able to retry fragments whose earlier dispatch may have been lost in the mesh.
+        // be exactly the next round and may retry fragments whose earlier dispatch was lost.
         val currentRound = previousRequests.firstOrNull { it.round == round }
         val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
             mask or (1 shl fragment.fragmentIndex)

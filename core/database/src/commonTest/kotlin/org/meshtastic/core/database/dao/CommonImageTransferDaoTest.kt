@@ -644,12 +644,19 @@ abstract class CommonImageTransferDaoTest {
             )
         })
 
-        // Peer A has advanced; peer B's first recovery round must still be accepted.
-        assertEquals(0b0100, dao.claimRecoveryFragments(123L, 456L, 700L, 3, 0b0100, 20L))
-        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 21L))
-        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 22L))
-        // Peer B may retry its previous-round bit; only same-round duplicates are suppressed.
-        assertEquals(0b0011, dao.claimRecoveryFragments(123L, 456L, 800L, 2, 0b0011, 23L))
+        // A forged first request cannot start at round three or skip round two.
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 700L, 3, 0b0100, 19L))
+        assertEquals(0b0001, dao.claimRecoveryFragments(123L, 456L, 700L, 1, 0b0001, 20L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 700L, 3, 0b0100, 21L))
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 700L, 2, 0b0010, 22L))
+        assertEquals(0b0100, dao.claimRecoveryFragments(123L, 456L, 700L, 3, 0b0100, 23L))
+
+        // Peer B's first recovery round remains independent of Peer A's progress.
+        assertEquals(0b0010, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 24L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 800L, 1, 0b0010, 25L))
+        // Peer B may advance only one round at a time.
+        assertEquals(0b0011, dao.claimRecoveryFragments(123L, 456L, 800L, 2, 0b0011, 26L))
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 800L, 4, 0b0011, 27L))
 
         // Rolling back peer B's unsent suffix must not clear peer A's reservation.
         assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 800L, 2, 0b0001, 24L))
