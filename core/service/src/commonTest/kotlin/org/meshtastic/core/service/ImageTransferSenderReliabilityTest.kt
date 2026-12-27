@@ -143,6 +143,59 @@ class ImageTransferSenderReliabilityTest {
     }
 
     @Test
+    fun wrappedTransportCancellationIsRecognizedThroughCauseChain() {
+        val cancellation = CancellationException("radio session stopped")
+        val wrapped = IllegalStateException("transport failed", IllegalArgumentException("sdk wrapper", cancellation))
+        assertEquals(cancellation, imageTransferCancellationCause(wrapped))
+        assertEquals(null, imageTransferCancellationCause(IllegalStateException("ordinary failure")))
+    }
+
+    @Test
+    fun wrappedDispatchCancellationPersistsAmbiguousOutcomeBeforePropagating() = runTest {
+        var persisted = false
+        val cancellation = CancellationException("radio session stopped")
+        assertFailsWith<CancellationException> {
+            awaitImageDispatchOrPersistOnCancellation(
+                awaitDispatch = { throw IllegalStateException("transport failed", cancellation) },
+                persistAmbiguous = { persisted = true },
+            )
+        }
+        assertEquals(true, persisted)
+    }
+
+    @Test
+    fun wrappedAdmissionCancellationWaitsForDispatchAndPersistsBeforePropagating() = runTest {
+        val admission = CompletableDeferred<Boolean>()
+        val dispatch = CompletableDeferred<Boolean>()
+        val cancellation = CancellationException("radio session stopped")
+        var persisted = false
+        var attempts = 0
+
+        val sender = launch {
+            awaitImageAdmissionOrPersistOnCancellation(
+                awaitAdmission = {
+                    attempts++
+                    if (attempts == 1) throw IllegalStateException("transport failed", cancellation)
+                    admission.await()
+                },
+                awaitDispatch = { dispatch.await() },
+                persistDispatched = { persisted = true },
+            )
+        }
+        runCurrent()
+        assertEquals(2, attempts)
+        assertEquals(false, sender.isCompleted)
+        admission.complete(true)
+        runCurrent()
+        assertEquals(false, persisted)
+        dispatch.complete(true)
+        runCurrent()
+
+        assertEquals(true, persisted)
+        assertEquals(true, sender.isCancelled)
+    }
+
+    @Test
     fun cancellationDuringDispatchPersistsAmbiguousOutcomeBeforePropagating() = runTest {
         var persisted = false
         assertFailsWith<CancellationException> {

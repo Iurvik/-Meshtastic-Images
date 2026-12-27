@@ -64,6 +64,18 @@ internal fun prioritizeImageTransfersForScheduling(
         .thenBy { it.imageId },
 )
 
+/** Finds coroutine cancellation wrapped by SDK transport exceptions. */
+internal fun imageTransferCancellationCause(error: Throwable): CancellationException? {
+    var current: Throwable? = error
+    val seen = mutableListOf<Throwable>()
+    while (current != null && seen.none { it === current }) {
+        if (current is CancellationException) return current
+        seen += current
+        current = current.cause
+    }
+    return null
+}
+
 /** Treats dispatch cancellation as ambiguous and durably records it before propagating cancellation. */
 internal suspend fun awaitImageDispatchOrPersistOnCancellation(
     awaitDispatch: suspend () -> Boolean,
@@ -74,6 +86,11 @@ internal suspend fun awaitImageDispatchOrPersistOnCancellation(
     persistAmbiguous()
     throw cancelled
 } catch (error: Exception) {
+    val cancellation = imageTransferCancellationCause(error)
+    if (cancellation != null) {
+        persistAmbiguous()
+        throw cancellation
+    }
     Logger.w(error) { "Image fragment dispatch outcome is ambiguous" }
     true
 }
@@ -88,11 +105,14 @@ internal suspend fun awaitImageAdmissionOrPersistOnCancellation(
     persistDispatched: suspend () -> Unit,
 ): Boolean = try {
     awaitAdmission()
-} catch (cancelled: CancellationException) {
+} catch (error: Exception) {
+    val cancellation = imageTransferCancellationCause(error) ?: throw error
     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-        if (awaitAdmission() && awaitDispatch()) persistDispatched()
+        if (awaitAdmission()) {
+            awaitImageDispatchOrPersistOnCancellation(awaitDispatch, persistDispatched)
+        }
     }
-    throw cancelled
+    throw cancellation
 }
 
 /**
@@ -337,9 +357,8 @@ class ImageTransferSenderImpl(
     private suspend fun awaitAdmission(handle: PacedMessageHandle): Boolean =
         try {
             handle.awaitAdmission()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (error: Exception) {
+            imageTransferCancellationCause(error)?.let { throw it }
             Logger.w(error) { "Image fragment admission failed" }
             false
         }
