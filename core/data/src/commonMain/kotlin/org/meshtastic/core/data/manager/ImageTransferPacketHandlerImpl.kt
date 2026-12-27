@@ -60,8 +60,6 @@ class ImageTransferPacketHandlerImpl(
     private val imageTransferPacketPacer: ImageTransferPacketPacer,
 ) : ImageTransferPacketHandler {
 
-    /** Recovery requests heard from peers, keyed by the exact transfer and recovery round. */
-    private val observedRecoveryRequests = MutableStateFlow<Map<RecoveryObservationKey, RecoveryObservation>>(emptyMap())
     private val incomingPersistenceMutex = Mutex()
     // Exact duplicate packets share one persistence job while Room is unavailable.
     private val pendingIncomingFragments = MutableStateFlow<Set<IncomingFragmentPersistenceKey>>(emptySet())
@@ -449,15 +447,6 @@ class ImageTransferPacketHandlerImpl(
                     Logger.w(exception) { "Cannot resolve channel for image recovery request $imageId" }
                     return@handledLaunch
                 }
-                val observationKey = RecoveryObservationKey(
-                    address = address,
-                    channel = channel,
-                    senderNode = senderNode,
-                    imageId = imageId,
-                    imageCrc32 = current.imageCrc32,
-                    fragmentCount = current.fragmentCount,
-                    round = current.recoveryRound + 1,
-                )
                 // Recovery requests are unauthenticated broadcasts. A peer can forge one with
                 // this transfer identity and an arbitrary mask, so never let observations suppress
                 // our own recovery; every receiver independently requests its locally missing bits.
@@ -805,94 +794,12 @@ class ImageTransferPacketHandlerImpl(
         }
     }
 
-    private fun observeRecoveryRequest(
-        request: ImageTransferProtocol.RecoveryRequest,
-        address: String,
-        contactKey: String,
-    ) {
-        val channel = try {
-            imageTransferChannel(contactKey)
-        } catch (exception: IllegalArgumentException) {
-            Logger.w(exception) { "Dropping image recovery observation from an invalid channel" }
-            return
-        }
-        val key = RecoveryObservationKey(
-            address = address,
-            channel = channel,
-            senderNode = request.targetSenderNode,
-            imageId = request.imageId,
-            imageCrc32 = request.imageCrc32,
-            fragmentCount = request.fragmentCount,
-            round = request.round,
-        )
-        val observedAt = nowMillis
-        observedRecoveryRequests.update { previous ->
-            updateRecoveryObservations(
-                previous = previous,
-                key = key,
-                missingMask = request.missingMask,
-                observedAt = observedAt,
-                retentionMillis = RECOVERY_OBSERVATION_RETENTION_MILLIS,
-                maxEntries = MAX_RECOVERY_OBSERVATIONS,
-            )
-        }
-    }
-
     internal data class IncomingRecoveryScheduleKey(
         val address: String,
         val sessionGeneration: Long,
         val senderNode: Long,
         val imageId: Long,
     )
-
-    internal data class RecoveryObservationKey(
-        val address: String,
-        val channel: Int,
-        val senderNode: Long,
-        val imageId: Long,
-        val imageCrc32: Long,
-        val fragmentCount: Int,
-        val round: Int,
-    )
-
-    internal data class RecoveryObservation(val missingMask: Int, val observedAt: Long)
-
-    internal fun updateRecoveryObservations(
-        previous: Map<ImageTransferPacketHandlerImpl.RecoveryObservationKey, ImageTransferPacketHandlerImpl.RecoveryObservation>,
-        key: ImageTransferPacketHandlerImpl.RecoveryObservationKey,
-        missingMask: Int,
-        observedAt: Long,
-        retentionMillis: Long,
-        maxEntries: Int,
-    ): Map<ImageTransferPacketHandlerImpl.RecoveryObservationKey, ImageTransferPacketHandlerImpl.RecoveryObservation> {
-        require(retentionMillis >= 0)
-        require(maxEntries > 0)
-        val fresh = previous.filterValues {
-            observedAt >= it.observedAt && observedAt - it.observedAt <= retentionMillis
-        }
-        val old = fresh[key]
-        val updated = fresh + (key to ImageTransferPacketHandlerImpl.RecoveryObservation(
-            missingMask = (old?.missingMask ?: 0) or missingMask,
-            observedAt = observedAt,
-        ))
-        return if (updated.size <= maxEntries) updated
-        else {
-            updated.entries
-                .sortedWith(
-                    compareBy<Map.Entry<ImageTransferPacketHandlerImpl.RecoveryObservationKey, ImageTransferPacketHandlerImpl.RecoveryObservation>> {
-                        it.value.observedAt
-                    }.thenBy { it.key.address }
-                        .thenBy { it.key.channel }
-                        .thenBy { it.key.senderNode }
-                        .thenBy { it.key.imageId }
-                        .thenBy { it.key.imageCrc32 }
-                        .thenBy { it.key.fragmentCount }
-                        .thenBy { it.key.round },
-                )
-                .takeLast(maxEntries)
-                .associate { it.toPair() }
-        }
-    }
 
     private fun ByteArray.isRecoveryRequestEnvelope(): Boolean =
         size >= 4 &&
@@ -917,8 +824,6 @@ class ImageTransferPacketHandlerImpl(
         const val MIN_RECOVERY_JITTER_MILLIS = 5_000L
         const val MAX_RECOVERY_JITTER_MILLIS = 15_000L
         const val MAX_RECOVERY_ROUNDS = 3
-        const val RECOVERY_OBSERVATION_RETENTION_MILLIS = 60_000L
-        const val MAX_RECOVERY_OBSERVATIONS = 256
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
     }
@@ -1029,27 +934,6 @@ internal fun imageMissingFragmentMask(fragmentCount: Int, receivedIndices: List<
     require(receivedIndices.all { it in 0 until fragmentCount })
     val receivedMask = receivedIndices.distinct().fold(0) { mask, index -> mask or (1 shl index) }
     return ((1 shl fragmentCount) - 1) and receivedMask.inv()
-}
-
-/** Rejects future-dated observations after a wall-clock regression as well as expired ones. */
-internal fun isRecoveryObservationFresh(
-    observation: ImageTransferPacketHandlerImpl.RecoveryObservation,
-    nowMillis: Long,
-    retentionMillis: Long,
-): Boolean {
-    require(retentionMillis >= 0)
-    if (nowMillis < observation.observedAt) return false
-    val ageMillis = nowMillis - observation.observedAt
-    return ageMillis >= 0 && ageMillis <= retentionMillis
-}
-
-/** Removes fragments already requested by another receiver in the same recovery round. */
-internal fun remainingRecoveryMask(localMissingMask: Int, observedMask: Int, fragmentCount: Int): Int {
-    require(fragmentCount in 1..ImageTransferProtocol.MAX_FRAGMENT_COUNT)
-    val allowedMask = (1 shl fragmentCount) - 1
-    require(localMissingMask >= 0 && localMissingMask and allowedMask.inv() == 0)
-    require(observedMask >= 0 && observedMask and allowedMask.inv() == 0)
-    return localMissingMask and observedMask.inv()
 }
 
 /** Resolves the local node number only for the exact radio session identity. */
