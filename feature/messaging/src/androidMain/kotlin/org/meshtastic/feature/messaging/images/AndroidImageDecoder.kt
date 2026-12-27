@@ -3,8 +3,13 @@ package org.meshtastic.feature.messaging.images
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Process
+import android.util.Log
 import com.eygraber.uri.toAndroidUri
 import java.io.IOException
+import java.io.InputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 import org.meshtastic.core.common.util.CommonUri
@@ -14,6 +19,7 @@ internal object AndroidImageDecoder {
     const val IMAGE_WIDTH = 96
     const val IMAGE_HEIGHT = 64
     private const val MAX_DECODED_SIDE = 768
+    private const val TAG = "AndroidImageDecoder"
 
     suspend fun decodeRgba(
         context: Context,
@@ -21,9 +27,9 @@ internal object AndroidImageDecoder {
     ): DecodedRgbaImage = withContext(ioDispatcher) {
         val androidUri = uri.toAndroidUri()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(androidUri)?.use {
+        openSelectedImage(context, androidUri, "bounds").use {
             BitmapFactory.decodeStream(it, null, bounds)
-        } ?: throw IOException("Cannot open selected image")
+        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw IOException("Invalid image")
         }
@@ -33,7 +39,7 @@ internal object AndroidImageDecoder {
             sampleSize *= 2
         }
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val bitmap = context.contentResolver.openInputStream(androidUri)?.use {
+        val bitmap = openSelectedImage(context, androidUri, "pixels").use {
             BitmapFactory.decodeStream(it, null, options)
         } ?: throw IOException("Cannot decode selected image")
         try {
@@ -53,6 +59,22 @@ internal object AndroidImageDecoder {
             DecodedRgbaImage(bitmap.width, bitmap.height, rgba)
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    private fun openSelectedImage(context: Context, uri: android.net.Uri, stage: String): InputStream {
+        val resolver = context.contentResolver
+        val hasReadGrant = context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+        val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
+        val diagnostic = "stage=$stage scheme=${uri.scheme} authority=${uri.authority} readGrant=$hasReadGrant mimeType=$mimeType"
+        return try {
+            resolver.openInputStream(uri)?.also { Log.i(TAG, "Opened selected image: $diagnostic") }
+                ?: throw IOException("ContentResolver returned null ($diagnostic)")
+        } catch (exception: Exception) {
+            Log.e(TAG, "Failed to open selected image: $diagnostic", exception)
+            if (exception is IOException && exception.message?.contains(diagnostic) == true) throw exception
+            throw IOException("Cannot open selected image ($diagnostic): ${exception.message}", exception)
         }
     }
 
