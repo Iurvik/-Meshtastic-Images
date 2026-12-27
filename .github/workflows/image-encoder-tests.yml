@@ -97,9 +97,9 @@ jobs:
 
       - name: Verify exported Room schema
         run: |
-          schema_file=core/database/schemas/org.meshtastic.core.database.MeshtasticDatabase/73.json
+          schema_file=core/database/schemas/org.meshtastic.core.database.MeshtasticDatabase/74.json
           test -s "$schema_file"
-          python3 -c 'import json, pathlib; p = pathlib.Path("'"$schema_file"'"); data = json.loads(p.read_text()); assert data["database"]["version"] == 73, f"Unexpected Room schema version: {data[chr(100)+chr(97)+chr(116)+chr(97)][chr(98)+chr(97)+chr(116)+chr(97)][chr(118)+chr(101)+chr(114)+chr(115)+chr(105)+chr(111)+chr(110)]}"'
+          python3 -c 'import json, pathlib; p = pathlib.Path("'"$schema_file"'"); data = json.loads(p.read_text()); assert data["database"]["version"] == 74, f"Unexpected Room schema version: {data[chr(100)+chr(97)+chr(116)+chr(97)][chr(98)+chr(97)+chr(116)+chr(97)][chr(118)+chr(101)+chr(114)+chr(115)+chr(105)+chr(111)+chr(110)]}"'
 
       - name: Upload Room schemas
         uses: actions/upload-artifact@v4
@@ -107,6 +107,6 @@ jobs:
           name: meshtastic-room-schema
           path: |
             core/database/schemas/org.meshtastic.core.database.MeshtasticDatabase/71.json
-            core/database/schemas/org.meshtastic.core.database.MeshtasticDatabase/73.json
+            core/database/schemas/org.meshtastic.core.database.MeshtasticDatabase/74.json
           if-no-files-found: error
           retention-days: 7
