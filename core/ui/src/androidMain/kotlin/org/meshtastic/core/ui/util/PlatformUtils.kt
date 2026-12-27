@@ -177,11 +177,26 @@ actual fun rememberOpenDocumentTreeLauncher(onTreeUriSelect: (CommonUri?) -> Uni
 
 @Composable
 actual fun rememberOpenFileLauncher(onUriReceived: (CommonUri?) -> Unit): (mimeType: String) -> Unit {
+    val context = LocalContext.current
     val launcher =
-        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                // ACTION_OPEN_DOCUMENT grants a persistable read permission. Keep it so image decoding
+                // remains valid after the picker activity has returned and the app is recreated.
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                } catch (exception: Exception) {
+                    // Some document providers issue only a temporary grant. The URI can still be read
+                    // for this session, so don't discard the selected image.
+                    Logger.w(exception) { "Unable to persist selected image URI permission" }
+                }
+            }
             onUriReceived(uri?.let { it.toKmpUri() })
         }
-    return remember(launcher) { { mimeType -> launcher.launch(mimeType) } }
+    return remember(launcher) { { mimeType -> launcher.launch(arrayOf(mimeType)) } }
 }
 
 @Composable
