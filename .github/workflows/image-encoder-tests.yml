@@ -54,6 +54,11 @@ jobs:
             --tests "org.meshtastic.core.service.MeshServiceOrchestratorTest" \
             --tests "org.meshtastic.core.service.ImageTransferSenderReliabilityTest"
 
+      - name: Run incoming image persistence tests
+        run: |
+          ./gradlew :core:data:jvmTest \
+            --tests "org.meshtastic.core.data.manager.ImageTransferIncomingPersistenceTest"
+
       - name: Upload service JVM test reports
         if: always()
         uses: actions/upload-artifact@v4
