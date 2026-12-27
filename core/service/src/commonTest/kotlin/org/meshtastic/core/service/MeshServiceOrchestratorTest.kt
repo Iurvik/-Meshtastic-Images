@@ -31,7 +31,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.meshtastic.core.common.database.DatabaseManager
 import org.meshtastic.core.common.util.safeCatchingAll
@@ -93,6 +95,7 @@ class MeshServiceOrchestratorTest {
         // Granted by default so every pre-existing test keeps reaching connect(); DEFAULT_ADDRESS is BLE
         // anyway, but the cold-start ordering test deliberately uses a TCP address.
         localNetworkAccess: LocalNetworkAccess = LocalNetworkAccess { true },
+        coroutineDispatchers: CoroutineDispatchers = dispatchers,
     ): MeshServiceOrchestrator {
         every { radioInterfaceService.connectionError } returns connectionError
         every { radioInterfaceService.currentDeviceAddressFlow } returns currentDeviceAddressFlow
@@ -114,7 +117,7 @@ class MeshServiceOrchestratorTest {
             takPrefs = takPrefs,
             databaseManager = databaseManager,
             connectionManager = connectionManager,
-            dispatchers = dispatchers,
+            dispatchers = coroutineDispatchers,
             localNetworkAccess = localNetworkAccess,
             lastBleNodeRecorder = {},
             imageTransferSender = imageTransferSender,
@@ -153,9 +156,15 @@ class MeshServiceOrchestratorTest {
                 disconnectStarted.complete(Unit)
                 allowDisconnectToFinish.await()
             }
-        val orchestrator = createOrchestrator()
+        // Use runTest's scheduler for lifecycle coroutines so the test can deterministically
+        // advance a cold-start coroutine waiting behind the disconnect mutex.
+        val lifecycleDispatcher = StandardTestDispatcher(testScheduler)
+        val lifecycleDispatchers =
+            CoroutineDispatchers(io = testDispatcher, main = testDispatcher, default = lifecycleDispatcher)
+        val orchestrator = createOrchestrator(coroutineDispatchers = lifecycleDispatchers)
 
         orchestrator.start()
+        runCurrent()
         verify(exactly(1)) { radioInterfaceService.connect() }
 
         orchestrator.stop()
@@ -163,13 +172,16 @@ class MeshServiceOrchestratorTest {
 
         // A rapid restart must not connect while the old session is still disconnecting.
         orchestrator.start()
+        runCurrent()
         verify(exactly(1)) { radioInterfaceService.connect() }
 
         allowDisconnectToFinish.complete(Unit)
+        runCurrent()
         secondConnectCompleted.await()
         verify(exactly(2)) { radioInterfaceService.connect() }
 
         orchestrator.stop()
+        runCurrent()
     }
 
     @Test
