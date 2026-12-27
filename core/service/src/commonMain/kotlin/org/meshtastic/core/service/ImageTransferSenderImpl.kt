@@ -109,7 +109,11 @@ internal suspend fun awaitImageAdmissionOrPersistOnCancellation(
     val cancellation = imageTransferCancellationCause(error) ?: throw error
     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         if (awaitAdmission()) {
-            awaitImageDispatchOrPersistOnCancellation(awaitDispatch, persistDispatched)
+            // A successful dispatch result is just as important to persist as an ambiguous one:
+            // the original caller is cancelled and will not reach the normal persistence path.
+            if (awaitImageDispatchOrPersistOnCancellation(awaitDispatch, persistDispatched)) {
+                persistDispatched()
+            }
         }
     }
     throw cancellation
