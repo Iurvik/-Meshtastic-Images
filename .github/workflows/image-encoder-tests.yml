@@ -68,6 +68,17 @@ jobs:
           ./gradlew :core:database:jvmTest \
             --tests "org.meshtastic.core.database.MeshtasticDatabaseMigrationTest"
 
+      - name: Upload Room JVM migration test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-jvm-migration-test-reports
+          path: |
+            core/database/build/test-results/jvmTest/*.xml
+            core/database/build/reports/tests/jvmTest/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run image database merge and persistence tests
         run: |
           ./gradlew :core:database:jvmTest \
