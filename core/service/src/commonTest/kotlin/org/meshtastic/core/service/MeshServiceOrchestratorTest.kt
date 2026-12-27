@@ -141,6 +141,13 @@ class MeshServiceOrchestratorTest {
     fun restartWaitsForPreviousDisconnectBeforeConnectingAgain() = runTest {
         val disconnectStarted = CompletableDeferred<Unit>()
         val allowDisconnectToFinish = CompletableDeferred<Unit>()
+        val secondConnectCompleted = CompletableDeferred<Unit>()
+        var connectCount = 0
+        every { radioInterfaceService.connect() } calls
+            {
+                connectCount++
+                if (connectCount == 2) secondConnectCompleted.complete(Unit)
+            }
         everySuspend { radioInterfaceService.disconnect() } calls
             {
                 disconnectStarted.complete(Unit)
@@ -159,6 +166,7 @@ class MeshServiceOrchestratorTest {
         verify(exactly(1)) { radioInterfaceService.connect() }
 
         allowDisconnectToFinish.complete(Unit)
+        secondConnectCompleted.await()
         verify(exactly(2)) { radioInterfaceService.connect() }
 
         orchestrator.stop()
