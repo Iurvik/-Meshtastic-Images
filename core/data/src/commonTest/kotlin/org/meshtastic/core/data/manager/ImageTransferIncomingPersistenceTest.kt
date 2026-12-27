@@ -259,6 +259,20 @@ class ImageTransferIncomingPersistenceTest {
         assertEquals(20, pending.value.sumOf { it.fragmentData.size })
     }
 
+    @Test
+    fun rejectedFragmentCanSeedFullTransferRecoveryWithoutRoomState() {
+        val rejected = persistenceKey(index = 3, data = "fragment")
+
+        val request = recoveryRequestForRejectedIncomingFragment(rejected, round = 1)
+
+        assertEquals(7L, request.imageId)
+        assertEquals(42L, request.targetSenderNode)
+        assertEquals(123L, request.imageCrc32)
+        assertEquals(16, request.fragmentCount)
+        assertEquals(1, request.round)
+        assertEquals(0xFFFF, request.missingMask)
+    }
+
     private fun persistenceKey(index: Int, data: String) = IncomingFragmentPersistenceKey(
         address = "radio-A",
         senderNode = 42L,
