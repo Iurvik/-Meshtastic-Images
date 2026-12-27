@@ -209,7 +209,17 @@ class ImageTransferPacketHandlerImpl(
             contactKey = contactKey,
             fragmentData = fragment.fragmentData.toList(),
         )
-        if (!claimIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)) return
+        when (reserveIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)) {
+            IncomingFragmentAdmission.RESERVED -> Unit
+            IncomingFragmentAdmission.DUPLICATE -> return
+            IncomingFragmentAdmission.REJECTED -> {
+                Logger.w {
+                    "Dropping incoming image fragment: pending admission capacity reached " +
+                        "(sender=$senderNode imageId=${fragment.imageId} index=${fragment.fragmentIndex})"
+                }
+                return
+            }
+        }
 
         // Keep the validated packet in this service-scoped job until Room accepts it. Each bounded
         // retry batch releases the mutex before backing off, so one unavailable database cannot
@@ -840,6 +850,8 @@ class ImageTransferPacketHandlerImpl(
         const val MAX_RECOVERY_ROUNDS = 3
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
+        const val MAX_PENDING_INCOMING_FRAGMENTS = 128
+        const val MAX_PENDING_INCOMING_FRAGMENT_BYTES = 24 * 1024
     }
 }
 
@@ -856,17 +868,45 @@ internal data class IncomingFragmentPersistenceKey(
     val fragmentData: List<Byte>,
 )
 
-/** Atomically reserves an exact packet so duplicate arrivals do not create unbounded retry jobs. */
+internal enum class IncomingFragmentAdmission {
+    RESERVED,
+    DUPLICATE,
+    REJECTED,
+}
+
+/**
+ * Atomically bounds queued packet count and retained fragment bytes before a persistence job
+ * is created. Exact duplicates do not consume another reservation; conflicting packets do.
+ */
+internal fun reserveIncomingFragmentPersistence(
+    pending: MutableStateFlow<Set<IncomingFragmentPersistenceKey>>,
+    key: IncomingFragmentPersistenceKey,
+    maxPendingFragments: Int = MAX_PENDING_INCOMING_FRAGMENTS,
+    maxPendingBytes: Int = MAX_PENDING_INCOMING_FRAGMENT_BYTES,
+): IncomingFragmentAdmission {
+    require(maxPendingFragments > 0)
+    require(maxPendingBytes > 0)
+    while (true) {
+        val current = pending.value
+        if (key in current) return IncomingFragmentAdmission.DUPLICATE
+        val retainedBytes = current.sumOf { it.fragmentData.size }
+        if (current.size >= maxPendingFragments || key.fragmentData.size > maxPendingBytes - retainedBytes) {
+            return IncomingFragmentAdmission.REJECTED
+        }
+        if (pending.compareAndSet(current, current + key)) return IncomingFragmentAdmission.RESERVED
+    }
+}
+
+/** Compatibility helper for tests that exercise exact-packet coalescing without capacity limits. */
 internal fun claimIncomingFragmentPersistence(
     pending: MutableStateFlow<Set<IncomingFragmentPersistenceKey>>,
     key: IncomingFragmentPersistenceKey,
-): Boolean {
-    while (true) {
-        val current = pending.value
-        if (key in current) return false
-        if (pending.compareAndSet(current, current + key)) return true
-    }
-}
+): Boolean = reserveIncomingFragmentPersistence(
+    pending = pending,
+    key = key,
+    maxPendingFragments = Int.MAX_VALUE,
+    maxPendingBytes = Int.MAX_VALUE,
+) == IncomingFragmentAdmission.RESERVED
 
 /** Releases a packet reservation after persistence succeeds, fails terminally, or its session ends. */
 internal fun releaseIncomingFragmentPersistence(

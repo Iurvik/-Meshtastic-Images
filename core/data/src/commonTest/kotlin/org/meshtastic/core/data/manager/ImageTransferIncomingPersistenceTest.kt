@@ -9,6 +9,8 @@
 package org.meshtastic.core.data.manager
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.meshtastic.core.repository.ConnectionIdentity
 import org.meshtastic.core.repository.RadioSessionContext
 import kotlinx.coroutines.test.runTest
@@ -205,5 +207,68 @@ class ImageTransferIncomingPersistenceTest {
 
         assertEquals(1, attempts)
     }
+
+
+    @Test
+    fun boundedAdmissionCoalescesDuplicatesWithoutSpendingCapacity() {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Set<IncomingFragmentPersistenceKey>>(emptySet())
+        val first = persistenceKey(0, "first")
+
+        assertEquals(IncomingFragmentAdmission.RESERVED, reserveIncomingFragmentPersistence(pending, first, 1, 6))
+        assertEquals(IncomingFragmentAdmission.DUPLICATE, reserveIncomingFragmentPersistence(pending, first, 1, 6))
+        assertEquals(1, pending.value.size)
+        assertEquals(5, pending.value.sumOf { it.fragmentData.size })
+        assertEquals(IncomingFragmentAdmission.REJECTED, reserveIncomingFragmentPersistence(pending, persistenceKey(1, "x"), 1, 6))
+    }
+
+    @Test
+    fun boundedAdmissionEnforcesAggregateByteLimitAndReleasesCapacity() {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Set<IncomingFragmentPersistenceKey>>(emptySet())
+        val first = persistenceKey(0, "1234")
+        val second = persistenceKey(1, "567")
+
+        assertEquals(IncomingFragmentAdmission.RESERVED, reserveIncomingFragmentPersistence(pending, first, 4, 6))
+        assertEquals(IncomingFragmentAdmission.REJECTED, reserveIncomingFragmentPersistence(pending, second, 4, 6))
+        releaseIncomingFragmentPersistence(pending, first)
+        assertEquals(IncomingFragmentAdmission.RESERVED, reserveIncomingFragmentPersistence(pending, second, 4, 6))
+    }
+
+    @Test
+    fun conflictingPacketsConsumeSeparateBoundedReservations() {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Set<IncomingFragmentPersistenceKey>>(emptySet())
+        val original = persistenceKey(0, "data")
+        val conflict = original.copy(fragmentData = "evil".encodeToByteArray().toList())
+
+        assertEquals(IncomingFragmentAdmission.RESERVED, reserveIncomingFragmentPersistence(pending, original, 2, 8))
+        assertEquals(IncomingFragmentAdmission.RESERVED, reserveIncomingFragmentPersistence(pending, conflict, 2, 8))
+        assertEquals(IncomingFragmentAdmission.REJECTED, reserveIncomingFragmentPersistence(pending, persistenceKey(1, "x"), 2, 8))
+    }
+
+    @Test
+    fun concurrentAdmissionNeverExceedsConfiguredLimits() = runTest {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Set<IncomingFragmentPersistenceKey>>(emptySet())
+        val results = (0 until 32).map { index ->
+            async {
+                reserveIncomingFragmentPersistence(pending, persistenceKey(index, "1234"), 5, 20)
+            }
+        }.awaitAll()
+
+        assertEquals(5, results.count { it == IncomingFragmentAdmission.RESERVED })
+        assertEquals(27, results.count { it == IncomingFragmentAdmission.REJECTED })
+        assertEquals(5, pending.value.size)
+        assertEquals(20, pending.value.sumOf { it.fragmentData.size })
+    }
+
+    private fun persistenceKey(index: Int, data: String) = IncomingFragmentPersistenceKey(
+        address = "radio-A",
+        senderNode = 42L,
+        imageId = 7L,
+        fragmentIndex = index,
+        fragmentCount = 16,
+        encodedSize = 100,
+        imageCrc32 = 123L,
+        contactKey = "contact",
+        fragmentData = data.encodeToByteArray().toList(),
+    )
 
 }
