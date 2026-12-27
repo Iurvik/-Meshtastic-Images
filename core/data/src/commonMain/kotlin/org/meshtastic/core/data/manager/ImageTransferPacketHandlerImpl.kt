@@ -458,11 +458,10 @@ class ImageTransferPacketHandlerImpl(
                     fragmentCount = current.fragmentCount,
                     round = current.recoveryRound + 1,
                 )
-                val observedMask = observedRecoveryRequests.value[observationKey]
-                    ?.takeIf { isRecoveryObservationFresh(it, nowMillis, RECOVERY_OBSERVATION_RETENTION_MILLIS) }
-                    ?.missingMask ?: 0
-                val missingMask = remainingRecoveryMask(locallyMissingMask, observedMask, current.fragmentCount)
-                // Another receiver has already requested every fragment we lack, so avoid a duplicate broadcast.
+                // Recovery requests are unauthenticated broadcasts. A peer can forge one with
+                // this transfer identity and an arbitrary mask, so never let observations suppress
+                // our own recovery; every receiver independently requests its locally missing bits.
+                val missingMask = locallyMissingMask
                 if (missingMask == 0) return@handledLaunch
 
                 if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
@@ -610,10 +609,6 @@ class ImageTransferPacketHandlerImpl(
             Logger.w(exception) { "Dropping malformed image recovery request" }
             return
         }
-        // Every receiver listens to the broadcast, not only the original sender. Remember the
-        // requested mask so peers can suppress duplicate requests or ask only for uncovered bits.
-        observeRecoveryRequest(request, address, contactKey)
-
         val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address } ?: return
         if (!radioInterfaceService.isSessionActive(session)) return
         val nodeNum = localNodeNumForImageSession(address) ?: return
