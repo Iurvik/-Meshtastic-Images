@@ -177,12 +177,12 @@ class MeshServiceOrchestratorTest {
         // A rapid restart must not connect while the old session is still disconnecting.
         orchestrator.start()
         runCurrent()
-        verify(exactly(1)) { radioInterfaceService.connect() }
+        verify(exactly(0)) { radioInterfaceService.connect() }
 
         allowDisconnectToFinish.complete(Unit)
         runCurrent()
         secondConnectCompleted.await()
-        verify(exactly(2)) { radioInterfaceService.connect() }
+        verify(exactly(1)) { radioInterfaceService.connect() }
 
         orchestrator.stop()
         runCurrent()
