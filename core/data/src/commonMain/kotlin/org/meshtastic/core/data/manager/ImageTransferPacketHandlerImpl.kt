@@ -850,8 +850,6 @@ class ImageTransferPacketHandlerImpl(
         const val MAX_RECOVERY_ROUNDS = 3
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
-        const val MAX_PENDING_INCOMING_FRAGMENTS = 128
-        const val MAX_PENDING_INCOMING_FRAGMENT_BYTES = 24 * 1024
     }
 }
 
@@ -867,6 +865,9 @@ internal data class IncomingFragmentPersistenceKey(
     val contactKey: String,
     val fragmentData: List<Byte>,
 )
+
+private const val MAX_PENDING_INCOMING_FRAGMENTS = 128
+private const val MAX_PENDING_INCOMING_FRAGMENT_BYTES = 24 * 1024
 
 internal enum class IncomingFragmentAdmission {
     RESERVED,
