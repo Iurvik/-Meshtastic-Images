@@ -29,5 +29,6 @@ data class ImageTransferRecoveryRequestEntity(
     @ColumnInfo(name = "requester_node") val requesterNode: Long,
     @ColumnInfo(name = "round") val round: Int,
     @ColumnInfo(name = "requested_mask") val requestedMask: Int,
+    @ColumnInfo(name = "dispatched_mask", defaultValue = "0") val dispatchedMask: Int = 0,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 )

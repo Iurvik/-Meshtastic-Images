@@ -22,6 +22,9 @@ import org.meshtastic.core.database.entity.ImageTransferRecoveryRequestEntity
 
 private const val MAX_INCOMPLETE_INCOMING_TRANSFERS = 32
 private const val MAX_INCOMPLETE_INCOMING_TRANSFERS_PER_SENDER = 4
+private const val MAX_RECOVERY_REQUESTERS_PER_TRANSFER = 16
+private const val MAX_RECOVERY_FRAGMENTS_PER_REQUEST = 16
+private const val MAX_RECOVERY_DISPATCHES_PER_TRANSFER = 48
 const val INCOMING_TRANSFER_ADMISSION_REJECTED = -2L
 
 @Dao
@@ -242,7 +245,11 @@ interface ImageTransferDao {
         val transfer = getTransfer(senderNode, imageId) ?: return 0
         if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS) return 0
 
+        if (requestedMask <= 0 || requestedMask.countOneBits() > MAX_RECOVERY_FRAGMENTS_PER_REQUEST) return 0
+
         val previousRequests = getRecoveryRequests(senderNode, imageId, requesterNode)
+        val allRequests = getAllRecoveryRequests(senderNode, imageId)
+        if (previousRequests.isEmpty() && allRequests.map { it.requesterNode }.distinct().size >= MAX_RECOVERY_REQUESTERS_PER_TRANSFER) return 0
         val latestRound = previousRequests.maxOfOrNull { it.round }
         // The first request must start at round one. Thereafter a peer may retry its current
         // round, or advance exactly one round; skipping ahead lets forged requests exhaust the
@@ -260,6 +267,8 @@ interface ImageTransferDao {
         val alreadyClaimedInRound = currentRound?.requestedMask ?: 0
         val newMask = requestedMask and alreadyClaimedInRound.inv() and availableMask
         if (newMask == 0) return 0
+        val usedBudget = allRequests.sumOf { (it.requestedMask or it.dispatchedMask).countOneBits() }
+        if (usedBudget + newMask.countOneBits() > MAX_RECOVERY_DISPATCHES_PER_TRANSFER) return 0
 
         val next = if (currentRound == null) {
             ImageTransferRecoveryRequestEntity(
@@ -268,6 +277,7 @@ interface ImageTransferDao {
                 requesterNode = requesterNode,
                 round = round,
                 requestedMask = newMask,
+                dispatchedMask = 0,
                 updatedAt = updatedAt,
             )
         } else {
@@ -279,6 +289,12 @@ interface ImageTransferDao {
         if (currentRound == null) insertRecoveryRequestIgnore(next) else updateRecoveryRequest(next)
         return newMask
     }
+
+    @Query(
+        "SELECT * FROM image_transfer_recovery_request " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId ORDER BY requester_node ASC, round ASC",
+    )
+    suspend fun getAllRecoveryRequests(senderNode: Long, imageId: Long): List<ImageTransferRecoveryRequestEntity>
 
     @Query(
         "SELECT * FROM image_transfer_recovery_request " +
@@ -305,7 +321,18 @@ interface ImageTransferDao {
     @Update
     suspend fun updateRecoveryRequest(request: ImageTransferRecoveryRequestEntity)
 
-    /** Releases only unsent bits for the exact receiver and recovery round. */
+    /** Moves a claimed fragment into the durable aggregate dispatch budget before observing its receipt. */
+    @Query(
+        "UPDATE image_transfer_recovery_request SET requested_mask = requested_mask & ~:fragmentBit, " +
+            "dispatched_mask = dispatched_mask | :fragmentBit, updated_at = :updatedAt " +
+            "WHERE sender_node = :senderNode AND image_id = :imageId AND requester_node = :requesterNode " +
+            "AND round = :round AND (requested_mask & :fragmentBit) != 0",
+    )
+    suspend fun markRecoveryFragmentDispatched(
+        senderNode: Long, imageId: Long, requesterNode: Long, round: Int, fragmentBit: Int, updatedAt: Long,
+    ): Int
+
+    /** Releases definitely-unsent or explicitly-rejected bits for the exact receiver and recovery round. */
     @Transaction
     suspend fun releaseRecoveryFragments(
         senderNode: Long,
@@ -323,6 +350,7 @@ interface ImageTransferDao {
         updateRecoveryRequest(
             previous.copy(
                 requestedMask = previous.requestedMask and releasedMask.inv(),
+                dispatchedMask = previous.dispatchedMask and releasedMask.inv(),
                 updatedAt = maxOf(previous.updatedAt, updatedAt),
             ),
         )

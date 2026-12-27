@@ -126,6 +126,7 @@ class MeshtasticDatabaseMigrationTest {
                 MeshtasticDatabase.MIGRATION_67_68,
                 MeshtasticDatabase.MIGRATION_71_72,
                 MeshtasticDatabase.MIGRATION_72_73,
+                MeshtasticDatabase.MIGRATION_73_74,
             )
         const val PUBLIC_KEY_BYTES = 32
         const val STORED_CHANNEL_SET_HEX = "0A0612044D657368"

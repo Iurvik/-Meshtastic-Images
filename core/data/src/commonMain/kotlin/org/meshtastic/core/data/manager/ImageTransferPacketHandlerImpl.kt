@@ -725,6 +725,20 @@ class ImageTransferPacketHandlerImpl(
 
                 // Dispatch was confirmed (or ambiguous exception was conservatively treated as sent).
                 // Only the still-unsent suffix is eligible for rollback if the session stops.
+                // Persist the aggregate budget before awaiting the local queue receipt. An explicit
+                // negative receipt below is the only outcome that releases this durable charge.
+                retryIncomingImagePersistence {
+                    databaseProvider.withDbForAddress(address) { db ->
+                        db.imageTransferDao().markRecoveryFragmentDispatched(
+                            senderNode = senderNode,
+                            imageId = request.imageId,
+                            requesterNode = requesterNode,
+                            round = request.round,
+                            fragmentBit = fragmentBit,
+                            updatedAt = nowMillis,
+                        )
+                    } ?: throw IllegalStateException("No active database while recording recovery dispatch")
+                }
                 unsentMask = unsentMask and fragmentBit.inv()
                 try {
                     // Queue receipts are local transport information, never remote delivery acknowledgements.

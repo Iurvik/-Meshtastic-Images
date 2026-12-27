@@ -372,6 +372,17 @@ abstract class MeshtasticDatabase : RoomDatabase() {
                 }
             }
 
+        /** Adds the durable dispatched-bit ledger used by the per-transfer recovery budget. */
+        internal val MIGRATION_73_74: Migration =
+            object : Migration(73, 74) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.executeSQL(
+                        "ALTER TABLE `image_transfer_recovery_request` " +
+                            "ADD COLUMN `dispatched_mask` INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+            }
+
         /**
          * Configures a [RoomDatabase.Builder] with standard settings for this project.
          *
@@ -382,7 +393,7 @@ abstract class MeshtasticDatabase : RoomDatabase() {
          */
         fun <T : RoomDatabase> RoomDatabase.Builder<T>.configureCommon(): RoomDatabase.Builder<T> =
             this.fallbackToDestructiveMigration(dropAllTables = false)
-                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68, MIGRATION_71_72, MIGRATION_72_73)
+                .addMigrations(MIGRATION_52_53, MIGRATION_63_64, MIGRATION_67_68, MIGRATION_71_72, MIGRATION_72_73, MIGRATION_73_74)
                 .setConnectionPoolTimeout(ROOM_POOL_ACQUIRE_TIMEOUT)
                 .setQueryCoroutineContext(ioDispatcher)
     }

@@ -1202,4 +1202,78 @@ abstract class CommonImageTransferDaoTest {
         assertTrue(existingImage.imageData.contentEquals(savedImage.imageData))
     }
 
+
+    @Test
+    fun recoveryAdmissionCapsUniqueRequestersAtSixteen() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertOutgoingTransfer(
+            ImageTransferEntity(senderNode = 123L, imageId = 456L, fragmentCount = 16, encodedSize = 48,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123", createdAt = 100L,
+                updatedAt = 100L, lastFragmentAt = 100L),
+            (0 until 16).map { index ->
+                ImageTransferFragmentEntity(senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                    fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_PENDING,
+                    updatedAt = 100L)
+            },
+        )
+        repeat(16) { requester ->
+            assertEquals(1 shl requester,
+                dao.claimRecoveryFragments(123L, 456L, 1_000L + requester, 1, 1 shl requester, 200L + requester))
+        }
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 9_999L, 1, 1, 300L))
+        assertEquals(16, dao.getAllRecoveryRequests(123L, 456L).map { it.requesterNode }.distinct().size)
+    }
+
+    @Test
+    fun recoveryAdmissionCapsAggregateReservedAndDispatchedFragmentsAtFortyEight() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertOutgoingTransfer(
+            ImageTransferEntity(senderNode = 123L, imageId = 456L, fragmentCount = 16, encodedSize = 48,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123", createdAt = 100L,
+                updatedAt = 100L, lastFragmentAt = 100L),
+            (0 until 16).map { index ->
+                ImageTransferFragmentEntity(senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                    fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_PENDING,
+                    updatedAt = 100L)
+            },
+        )
+        repeat(16) { requester ->
+            repeat(3) { roundIndex ->
+                val round = roundIndex + 1
+                val mask = 1 shl ((requester + roundIndex) % 16)
+                assertEquals(mask, dao.claimRecoveryFragments(123L, 456L, 1_000L + requester, round, mask,
+                    400L + requester * 3 + roundIndex))
+                assertEquals(1, dao.markRecoveryFragmentDispatched(123L, 456L, 1_000L + requester, round, mask,
+                    500L + requester * 3 + roundIndex))
+            }
+        }
+        assertEquals(48, dao.getAllRecoveryRequests(123L, 456L).sumOf { it.dispatchedMask.countOneBits() })
+        assertEquals(0, dao.claimRecoveryFragments(123L, 456L, 1_000L, 3, 0b100000, 900L))
+    }
+
+    @Test
+    fun explicitRecoveryRejectionReleasesAggregateBudgetForRetry() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertOutgoingTransfer(
+            ImageTransferEntity(senderNode = 123L, imageId = 456L, fragmentCount = 1, encodedSize = 3,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123", createdAt = 100L,
+                updatedAt = 100L, lastFragmentAt = 100L),
+            listOf(ImageTransferFragmentEntity(senderNode = 123L, imageId = 456L, fragmentIndex = 0,
+                fragmentData = byteArrayOf(1, 2, 3), status = ImageTransferFragmentEntity.STATUS_PENDING,
+                updatedAt = 100L)),
+        )
+        assertEquals(1, dao.claimRecoveryFragments(123L, 456L, 789L, 1, 1, 200L))
+        assertEquals(1, dao.markRecoveryFragmentDispatched(123L, 456L, 789L, 1, 1, 201L))
+        assertEquals(1, dao.releaseRecoveryFragments(123L, 456L, 789L, 1, 1, 202L))
+        assertEquals(1, dao.claimRecoveryFragments(123L, 456L, 789L, 1, 1, 203L))
+        val row = dao.getRecoveryRequest(123L, 456L, 789L)
+        assertEquals(1, row?.requestedMask)
+        assertEquals(0, row?.dispatchedMask)
+    }
 }
