@@ -5,9 +5,74 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.meshtastic.core.database.dao.RecoveryFragmentClaimResult
+import org.meshtastic.core.database.dao.RecoveryFragmentClaimStatus
+import org.meshtastic.core.repository.images.ImageTransferProtocol
 import org.meshtastic.sdk.QueueReceipt
 
 class ImageTransferRecoveryTest {
+    @Test
+    fun daoClaimStatusesMapToApplicationRecoveryResponses() {
+        val request = ImageTransferProtocol.RecoveryRequest(
+            imageId = 456L,
+            targetSenderNode = 123L,
+            imageCrc32 = 99L,
+            fragmentCount = 4,
+            round = 2,
+            missingMask = 0b1011,
+        )
+        val cases = listOf(
+            RecoveryFragmentClaimStatus.ACCEPTED to ImageTransferProtocol.RecoveryResponseStatus.ACCEPTED,
+            RecoveryFragmentClaimStatus.DUPLICATE to ImageTransferProtocol.RecoveryResponseStatus.DUPLICATE,
+            RecoveryFragmentClaimStatus.STALE_ROUND to ImageTransferProtocol.RecoveryResponseStatus.STALE_ROUND,
+            RecoveryFragmentClaimStatus.FUTURE_ROUND to ImageTransferProtocol.RecoveryResponseStatus.FUTURE_ROUND,
+            RecoveryFragmentClaimStatus.REJECTED to ImageTransferProtocol.RecoveryResponseStatus.REJECTED,
+        )
+        cases.forEach { (claimStatus, responseStatus) ->
+            val acceptedMask = if (claimStatus == RecoveryFragmentClaimStatus.ACCEPTED) 0b0010 else 0
+            val response = recoveryResponseForClaim(
+                request,
+                RecoveryFragmentClaimResult(
+                    status = claimStatus,
+                    latestRound = 1,
+                    requestedMask = request.missingMask,
+                    acceptedMask = acceptedMask,
+                ),
+            )
+            assertEquals(responseStatus, response.status)
+            assertEquals(request.imageId, response.imageId)
+            assertEquals(request.round, response.requestedRound)
+            assertEquals(1, response.latestRound)
+            assertEquals(request.missingMask, response.requestedMask)
+            assertEquals(acceptedMask, response.acceptedMask)
+            assertEquals(response, ImageTransferProtocol.decodeRecoveryResponse(
+                ImageTransferProtocol.encodeRecoveryResponse(response),
+            ))
+        }
+    }
+
+    @Test
+    fun rejectedClaimWithoutHistoryUsesZeroAsLatestRound() {
+        val request = ImageTransferProtocol.RecoveryRequest(
+            imageId = 456L,
+            targetSenderNode = 123L,
+            imageCrc32 = 99L,
+            fragmentCount = 4,
+            round = 1,
+            missingMask = 0b0011,
+        )
+        val response = recoveryResponseForClaim(
+            request,
+            RecoveryFragmentClaimResult(
+                status = RecoveryFragmentClaimStatus.REJECTED,
+                latestRound = null,
+                requestedMask = request.missingMask,
+                acceptedMask = 0,
+            ),
+        )
+        assertEquals(0, response.latestRound)
+        assertEquals(ImageTransferProtocol.RecoveryResponseStatus.REJECTED, response.status)
+    }
     @Test
     fun staleSessionRecoveryHintCanBeRemovedWithoutAffectingReplacement() {
         val key = IncomingRecoveryHintKey("radio-A", 7L, 123L, 456L)

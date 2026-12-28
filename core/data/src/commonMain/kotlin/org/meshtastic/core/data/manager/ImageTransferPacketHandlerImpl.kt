@@ -30,6 +30,8 @@ import org.meshtastic.core.common.util.handledLaunch
 import org.meshtastic.core.common.util.nowMillis
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.dao.INCOMING_TRANSFER_ADMISSION_REJECTED
+import org.meshtastic.core.database.dao.RecoveryFragmentClaimResult
+import org.meshtastic.core.database.dao.RecoveryFragmentClaimStatus
 import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.database.entity.ImageTransferEntity
 import org.meshtastic.core.database.entity.ImageTransferFragmentEntity
@@ -804,7 +806,7 @@ class ImageTransferPacketHandlerImpl(
         }
     }
 
-    /** Respond only to a validated request addressed to this node and a durable outgoing transfer. */
+    /** Responds to valid requests, including explicit rejection when the transfer cannot be served. */
     private suspend fun handleRecoveryRequest(
         payload: ByteArray,
         address: String,
@@ -822,30 +824,61 @@ class ImageTransferPacketHandlerImpl(
         val nodeNum = localNodeNumForImageSession(address) ?: return
         val senderNode = nodeNum.toLong() and UINT32_MAX
         if (request.targetSenderNode != senderNode) return
+        val requestChannel = try {
+            imageTransferChannel(contactKey)
+        } catch (exception: IllegalArgumentException) {
+            Logger.w(exception) { "Cannot resolve channel for image recovery request" }
+            return
+        }
         val transfer = retryIncomingImagePersistence {
             databaseProvider.withDbForAddress(address) { db ->
                 db.imageTransferDao().getTransfer(senderNode, request.imageId)
             }
-        } ?: return
-        if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+        }
+        if (transfer == null || !transfer.isOutgoing ||
+            transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
             transfer.imageCrc32 != request.imageCrc32 || transfer.fragmentCount != request.fragmentCount
-        ) return
+        ) {
+            sendRecoveryResponse(
+                session = session,
+                requesterNode = requesterNode,
+                channel = requestChannel,
+                response = recoveryResponseForClaim(
+                    request,
+                    RecoveryFragmentClaimResult(
+                        status = RecoveryFragmentClaimStatus.REJECTED,
+                        latestRound = null,
+                        requestedMask = request.missingMask,
+                        acceptedMask = 0,
+                    ),
+                ),
+            )
+            return
+        }
         if (!isRecoveryRequestOnTransferChannel(contactKey, transfer.contactKey)) {
             Logger.w {
-                "Dropping image recovery request received on a different channel for imageId=${request.imageId}"
+                "Rejecting image recovery request received on a different channel for imageId=${request.imageId}"
             }
+            sendRecoveryResponse(
+                session = session,
+                requesterNode = requesterNode,
+                channel = requestChannel,
+                response = recoveryResponseForClaim(
+                    request,
+                    RecoveryFragmentClaimResult(
+                        status = RecoveryFragmentClaimStatus.REJECTED,
+                        latestRound = null,
+                        requestedMask = request.missingMask,
+                        acceptedMask = 0,
+                    ),
+                ),
+            )
             return
         }
-        val client = radioInterfaceService.clientForSession(session) ?: return
-        val channel = try {
-            ContactKey(transfer.contactKey).channel
-        } catch (exception: IllegalArgumentException) {
-            Logger.w(exception) { "Cannot resolve channel for image recovery ${request.imageId}" }
-            return
-        }
-        val newlyRequestedMask = retryIncomingImagePersistence {
+
+        val claimResult = retryIncomingImagePersistence {
             databaseProvider.withDbForAddress(address) { db ->
-                db.imageTransferDao().claimRecoveryFragments(
+                db.imageTransferDao().claimRecoveryFragmentsWithResult(
                     senderNode = senderNode,
                     imageId = request.imageId,
                     requesterNode = requesterNode,
@@ -855,8 +888,18 @@ class ImageTransferPacketHandlerImpl(
                 )
             } ?: throw IllegalStateException("No active database while claiming requested recovery fragments")
         }
-        if (newlyRequestedMask == 0) return
+        // This is an application-level response to the durable DAO decision, not a delivery ACK.
+        // Send it before fragment dispatch so the requester can reconcile its round independently.
+        sendRecoveryResponse(
+            session = session,
+            requesterNode = requesterNode,
+            channel = requestChannel,
+            response = recoveryResponseForClaim(request, claimResult),
+        )
+        if (claimResult.status != RecoveryFragmentClaimStatus.ACCEPTED) return
+        val newlyRequestedMask = claimResult.acceptedMask
 
+        val client = radioInterfaceService.clientForSession(session) ?: return
         val indices = imageRecoveryFragmentIndices(newlyRequestedMask, request.fragmentCount)
         var unsentMask = newlyRequestedMask
         try {
@@ -899,7 +942,7 @@ class ImageTransferPacketHandlerImpl(
                 val outgoing = MeshPacket.Builder().also {
                     it.from = nodeNum
                     it.to = NodeAddress.NODENUM_BROADCAST
-                    it.channel = channel
+                    it.channel = requestChannel
                     it.id = client.nextPacketId().raw
                     it.want_ack = false
                     it.hop_limit = hopLimit
@@ -976,6 +1019,71 @@ class ImageTransferPacketHandlerImpl(
             }
         } finally {
             releaseRecoveryFragments(address, senderNode, request.imageId, requesterNode, request.round, unsentMask)
+        }
+    }
+
+    /** Sends a unicast application response on the channel where the request arrived. */
+    private suspend fun sendRecoveryResponse(
+        session: RadioSessionContext,
+        requesterNode: Long,
+        channel: Int,
+        response: ImageTransferProtocol.RecoveryResponse,
+    ) {
+        if (!radioInterfaceService.isSessionActive(session)) return
+        val client = radioInterfaceService.clientForSession(session) ?: return
+        val nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value) ?: return
+        try {
+            val data = Data.Builder().also {
+                it.portnum = PortNum.PRIVATE_APP
+                it.payload = ImageTransferProtocol.encodeRecoveryResponse(response).toByteString()
+            }.build()
+            val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+            val packet = MeshPacket.Builder().also {
+                it.from = nodeNum
+                it.to = requesterNode.toInt()
+                it.channel = channel
+                it.id = client.nextPacketId().raw
+                it.want_ack = false
+                it.hop_limit = hopLimit
+                it.decoded = data
+            }.build()
+            val paced = imageTransferPacketPacer.withPacedDispatch {
+                val handle = radioInterfaceService.sendPaced(session, packet)
+                    ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                        value = null, admitted = false, dispatched = false,
+                    )
+                if (!handle.awaitAdmission()) {
+                    return@withPacedDispatch ImageTransferPacedDispatch(
+                        value = handle, admitted = false, dispatched = false,
+                    )
+                }
+                val dispatched = try {
+                    handle.awaitDispatch()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    Logger.w(exception) { "Recovery response dispatch outcome is ambiguous" }
+                    true
+                }
+                ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+            }
+            val handle = paced.value
+            if (handle == null || !paced.admitted || !paced.dispatched) return
+            try {
+                val receipt = handle.awaitQueueReceipt()
+                if (isImageRecoveryRequestRetryable(receipt)) {
+                    Logger.w { "Recovery response was rejected by the local radio queue" }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                Logger.w(exception) { "Recovery response queue receipt unavailable" }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (exception: Exception) {
+            Logger.w(exception) { "Unable to send image recovery response to requester=$requesterNode" }
         }
     }
 
@@ -1320,6 +1428,30 @@ internal suspend fun <T> retryIncomingImagePersistenceWhileActive(
         }
     }
     throw CancellationException("Radio session ended before incoming image persistence completed")
+}
+
+/** Maps the durable DAO decision into the application-level wire response. */
+internal fun recoveryResponseForClaim(
+    request: ImageTransferProtocol.RecoveryRequest,
+    claim: RecoveryFragmentClaimResult,
+): ImageTransferProtocol.RecoveryResponse {
+    val status = when (claim.status) {
+        RecoveryFragmentClaimStatus.ACCEPTED -> ImageTransferProtocol.RecoveryResponseStatus.ACCEPTED
+        RecoveryFragmentClaimStatus.DUPLICATE -> ImageTransferProtocol.RecoveryResponseStatus.DUPLICATE
+        RecoveryFragmentClaimStatus.STALE_ROUND -> ImageTransferProtocol.RecoveryResponseStatus.STALE_ROUND
+        RecoveryFragmentClaimStatus.FUTURE_ROUND -> ImageTransferProtocol.RecoveryResponseStatus.FUTURE_ROUND
+        RecoveryFragmentClaimStatus.REJECTED -> ImageTransferProtocol.RecoveryResponseStatus.REJECTED
+    }
+    return ImageTransferProtocol.RecoveryResponse(
+        imageId = request.imageId,
+        imageCrc32 = request.imageCrc32,
+        fragmentCount = request.fragmentCount,
+        requestedRound = request.round,
+        latestRound = claim.latestRound ?: 0,
+        status = status,
+        requestedMask = request.missingMask,
+        acceptedMask = if (claim.status == RecoveryFragmentClaimStatus.ACCEPTED) claim.acceptedMask else 0,
+    )
 }
 
 /** Expands a validated missing-fragment bitmask in deterministic wire-index order. */
