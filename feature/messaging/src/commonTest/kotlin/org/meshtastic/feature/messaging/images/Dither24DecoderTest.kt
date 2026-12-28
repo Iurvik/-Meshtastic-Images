@@ -4,6 +4,7 @@ import org.meshtastic.core.repository.images.Dither24Decoder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -67,6 +68,28 @@ class Dither24DecoderTest {
         assertEquals(1, decoded.layers[0].size)
         assertEquals(0, decoded.layers[1].size)
         assertEquals(0, decoded.layers[2].size)
+    }
+
+    @Test
+    fun rejectsRasterRowsRepeatedAcrossPackets() {
+        val duplicate = rasterPackets.first().copyOf().also {
+            it[0] = ((it[0].toInt() and 0xF0) or 1).toByte()
+        }
+
+        assertFailsWith<IllegalArgumentException> {
+            Dither24Decoder.decodeRaster(listOf(rasterPackets.first(), duplicate))
+        }
+    }
+
+    @Test
+    fun rejectsVectorRowsRepeatedAcrossPackets() {
+        val duplicate = vectorPackets.first().copyOf().also {
+            it[0] = ((it[0].toInt() and 0xF0) or 1).toByte()
+        }
+
+        assertFailsWith<IllegalArgumentException> {
+            Dither24Decoder.decodeVector(listOf(vectorPackets.first(), duplicate))
+        }
     }
 
     @Test

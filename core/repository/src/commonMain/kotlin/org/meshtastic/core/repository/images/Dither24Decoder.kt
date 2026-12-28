@@ -82,6 +82,9 @@ object Dither24Decoder {
             val rows = IntArray(rowCount) { decoder.bits(6) }
             require(rows.all { it in 0 until blockHeight }) { "Raster row index is outside image bounds" }
             require(rows.toSet().size == rows.size) { "Raster packet contains duplicate rows" }
+            require(rows.none { receivedRows[it] }) {
+                "Raster row is assigned to multiple packets"
+            }
 
             for (row in rows) {
                 val decodedLuminance = decodePlane(decoder, width, 4, 16, luminanceModels)
@@ -184,6 +187,9 @@ object Dither24Decoder {
             }
             require(rows.toSet().size == rows.size) {
                 "Vector packet contains duplicate chroma rows"
+            }
+            require(rows.none { receivedRows[it] }) {
+                "Vector chroma row is assigned to multiple packets"
             }
 
             for (row in rows) {
