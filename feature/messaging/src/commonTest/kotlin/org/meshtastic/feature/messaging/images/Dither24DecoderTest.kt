@@ -1,6 +1,7 @@
 package org.meshtastic.feature.messaging.images
 
 import org.meshtastic.core.repository.images.Dither24Decoder
+import org.meshtastic.core.repository.images.Dither24Encoder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -68,6 +69,56 @@ class Dither24DecoderTest {
         assertEquals(1, decoded.layers[0].size)
         assertEquals(0, decoded.layers[1].size)
         assertEquals(0, decoded.layers[2].size)
+    }
+
+    @Test
+    fun keepsNestedVectorHolesAndDropsOrphanHoles() {
+        val outer = listOf(
+            Dither24Decoder.Point(8, 8),
+            Dither24Decoder.Point(48, 8),
+            Dither24Decoder.Point(48, 40),
+            Dither24Decoder.Point(8, 40),
+        )
+        val innerHole = listOf(
+            Dither24Decoder.Point(16, 16),
+            Dither24Decoder.Point(16, 24),
+            Dither24Decoder.Point(24, 24),
+            Dither24Decoder.Point(24, 16),
+        )
+        val orphanHole = listOf(
+            Dither24Decoder.Point(52, 42),
+            Dither24Decoder.Point(52, 46),
+            Dither24Decoder.Point(58, 46),
+            Dither24Decoder.Point(58, 42),
+        )
+        val image = Dither24Decoder.VectorImage(
+            gridWidth = 64,
+            gridHeight = 48,
+            cellSize = 8,
+            toneValues = intArrayOf(32, 96, 160, 224),
+            layers = listOf(listOf(outer, innerHole, orphanHole), emptyList(), emptyList()),
+            chromaBlue = IntArray(8 * 6),
+            chromaRed = IntArray(8 * 6),
+            missingRows = 0,
+            receivedRows = BooleanArray(6) { true },
+        )
+        val packets = Dither24Encoder.encodeVector(
+            image = image,
+            packetCount = 1,
+            contoursByPacket = listOf(
+                listOf(
+                    Dither24Encoder.Contour(0, outer),
+                    Dither24Encoder.Contour(0, innerHole),
+                    Dither24Encoder.Contour(0, orphanHole),
+                ),
+            ),
+            rowsByPacket = listOf((0 until 6).toList()),
+            portrait = false,
+        )
+
+        val decoded = Dither24Decoder.decodeVector(packets)
+
+        assertEquals(listOf(outer, innerHole), decoded.layers[0])
     }
 
     @Test
