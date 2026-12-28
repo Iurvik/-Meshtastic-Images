@@ -74,4 +74,4 @@ internal object AndroidImageDecoder {
             throw IOException("Cannot open selected image ($diagnostic): ${exception.message}", exception)
         }
     }
-
+}
