@@ -104,15 +104,16 @@ class Dither24DecoderTest {
         )
         val packets = Dither24Encoder.encodeVector(
             image = image,
-            packetCount = 1,
+            packetCount = 2,
             contoursByPacket = listOf(
                 listOf(
                     Dither24Encoder.Contour(0, outer),
                     Dither24Encoder.Contour(0, innerHole),
                     Dither24Encoder.Contour(0, orphanHole),
                 ),
+                emptyList(),
             ),
-            rowsByPacket = listOf((0 until 6).toList()),
+            rowsByPacket = listOf((0 until 3).toList(), (3 until 6).toList()),
             portrait = false,
         )
 

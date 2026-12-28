@@ -565,7 +565,7 @@ object Dither24VectorPipeline {
                 val bounds = bounds(item.points)
                 items.any { outer ->
                     outer.layer == item.layer && outer.signedArea > 0 &&
-                        contains(bounds, bounds(outer.points))
+                        contains(bounds(outer.points), bounds)
                 }
             }
         }
