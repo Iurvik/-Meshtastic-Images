@@ -12,7 +12,7 @@ class ImageTransferRecoveryTest {
     fun staleSessionRecoveryHintCanBeRemovedWithoutAffectingReplacement() {
         val key = IncomingRecoveryHintKey("radio-A", 7L, 123L, 456L)
         val oldHint = IncomingRecoveryHint(key, 4, 512, 99L, "2^all")
-        val replacement = oldHint.copy(sessionGeneration = 8L)
+        val replacement = oldHint.copy(key = key.copy(sessionGeneration = 8L))
         val pending = kotlinx.coroutines.flow.MutableStateFlow(mapOf(key to replacement))
 
         removeIncomingRecoveryHintIfUnchanged(pending, oldHint)
