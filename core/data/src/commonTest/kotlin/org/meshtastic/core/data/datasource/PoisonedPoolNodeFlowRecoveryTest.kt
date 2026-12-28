@@ -120,6 +120,11 @@ class PoisonedPoolNodeFlowRecoveryTest {
         override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(currentDb.value)
 
         override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? = block(currentDb.value)
+
+        override suspend fun <T> withDbForAddress(
+            address: String,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? = withDb(block)
     }
 
     private companion object {

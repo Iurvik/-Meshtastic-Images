@@ -371,6 +371,11 @@ class SdkRoomReplayTest {
         override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(currentDb.value)
 
         override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T = block(currentDb.value)
+
+        override suspend fun <T> withDbForAddress(
+            address: String,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? = withDb(block)
     }
 
     internal class SdkReplayTransport(scope: CoroutineScope, address: String, asset: ByteArray) : RadioTransport {
@@ -567,6 +572,7 @@ internal fun createRoomReplayProjection(
             ),
             meshBeaconRepository = MeshBeaconRepository(beaconPrefs, scope),
             radioInterfaceService = radio,
+            imageTransferPacketHandler = mock(MockMode.autofill),
             activeConversationTracker = ActiveConversationTracker(),
             scope = serviceScope,
         )

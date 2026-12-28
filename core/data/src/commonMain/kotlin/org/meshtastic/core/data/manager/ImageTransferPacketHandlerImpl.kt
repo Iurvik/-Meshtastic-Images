@@ -866,6 +866,23 @@ internal data class IncomingFragmentPersistenceKey(
     val fragmentData: List<Byte>,
 )
 
+/** Builds a bounded full-transfer recovery hint when admission rejects a fragment before Room can record it. */
+internal fun recoveryRequestForRejectedIncomingFragment(
+    rejected: IncomingFragmentPersistenceKey,
+    round: Int,
+): ImageTransferProtocol.RecoveryRequest {
+    val request = ImageTransferProtocol.RecoveryRequest(
+        imageId = rejected.imageId,
+        targetSenderNode = rejected.senderNode,
+        imageCrc32 = rejected.imageCrc32,
+        fragmentCount = rejected.fragmentCount,
+        round = round,
+        missingMask = (1 shl rejected.fragmentCount) - 1,
+    )
+    ImageTransferProtocol.encodeRecoveryRequest(request)
+    return request
+}
+
 private const val MAX_PENDING_INCOMING_FRAGMENTS = 128
 private const val MAX_PENDING_INCOMING_FRAGMENT_BYTES = 24 * 1024
 

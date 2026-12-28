@@ -159,6 +159,11 @@ class NodeDeletionDatabaseSwitchTest {
             return result
         }
 
+        override suspend fun <T> withDbForAddress(
+            address: String,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? = withDb(block)
+
         fun arm() {
             armed = true
             withDbCalls = 0

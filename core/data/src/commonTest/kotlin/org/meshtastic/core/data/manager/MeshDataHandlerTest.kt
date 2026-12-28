@@ -172,6 +172,7 @@ class MeshDataHandlerTest {
                 ),
                 meshBeaconRepository = meshBeaconRepository,
                 radioInterfaceService = radioInterfaceService,
+                imageTransferPacketHandler = mock(MockMode.autofill),
                 activeConversationTracker = activeConversationTracker,
                 scope = testScope.asServiceScope(),
             )

@@ -193,6 +193,11 @@ class PacketHandlerRoomStatusTest {
         override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(db)
 
         override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? = block(db)
+
+        override suspend fun <T> withDbForAddress(
+            address: String,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? = withDb(block)
     }
 
     private companion object {
