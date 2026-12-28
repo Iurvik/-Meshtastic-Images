@@ -273,6 +273,56 @@ class ImageTransferIncomingPersistenceTest {
         assertEquals(0xFFFF, request.missingMask)
     }
 
+
+    @Test
+    fun recoveryHintsCoalesceFragmentsForTheSameTransfer() {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Map<IncomingRecoveryHintKey, IncomingRecoveryHint>>(emptyMap())
+        val first = recoveryHint(index = 0)
+        val laterFragment = first.copy()
+
+        assertEquals(IncomingRecoveryHintAdmission.RESERVED, reserveIncomingRecoveryHint(pending, first, 1))
+        assertEquals(IncomingRecoveryHintAdmission.DUPLICATE, reserveIncomingRecoveryHint(pending, laterFragment, 1))
+        assertEquals(mapOf(first.key to first), pending.value)
+    }
+
+    @Test
+    fun recoveryHintsRejectConflictingTransferMetadataWithoutReplacingOriginal() {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Map<IncomingRecoveryHintKey, IncomingRecoveryHint>>(emptyMap())
+        val first = recoveryHint(index = 0)
+
+        assertEquals(IncomingRecoveryHintAdmission.RESERVED, reserveIncomingRecoveryHint(pending, first))
+        assertEquals(
+            IncomingRecoveryHintAdmission.CONFLICT,
+            reserveIncomingRecoveryHint(pending, first.copy(imageCrc32 = 999L)),
+        )
+        assertEquals(mapOf(first.key to first), pending.value)
+    }
+
+    @Test
+    fun recoveryHintRegistryHasAnAtomicTransferLimit() {
+        val pending = kotlinx.coroutines.flow.MutableStateFlow<Map<IncomingRecoveryHintKey, IncomingRecoveryHint>>(emptyMap())
+        val first = recoveryHint(index = 0)
+        val second = first.copy(key = first.key.copy(imageId = 8L))
+
+        assertEquals(IncomingRecoveryHintAdmission.RESERVED, reserveIncomingRecoveryHint(pending, first, 1))
+        assertEquals(IncomingRecoveryHintAdmission.REJECTED, reserveIncomingRecoveryHint(pending, second, 1))
+        assertEquals(IncomingRecoveryHintAdmission.DUPLICATE, reserveIncomingRecoveryHint(pending, first, 1))
+        assertEquals(1, pending.value.size)
+    }
+
+    private fun recoveryHint(index: Int) = IncomingRecoveryHint(
+        key = IncomingRecoveryHintKey(
+            address = "radio-A",
+            sessionGeneration = 4L,
+            senderNode = 42L,
+            imageId = 7L,
+        ),
+        fragmentCount = 16,
+        encodedSize = 100,
+        imageCrc32 = 123L,
+        contactKey = "contact",
+    )
+
     private fun persistenceKey(index: Int, data: String) = IncomingFragmentPersistenceKey(
         address = "radio-A",
         senderNode = 42L,

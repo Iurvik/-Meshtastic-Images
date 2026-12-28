@@ -883,6 +883,59 @@ internal fun recoveryRequestForRejectedIncomingFragment(
     return request
 }
 
+
+/** Stable identity for one rejected transfer hint, independent of fragment index. */
+internal data class IncomingRecoveryHintKey(
+    val address: String,
+    val sessionGeneration: Long,
+    val senderNode: Long,
+    val imageId: Long,
+)
+
+internal data class IncomingRecoveryHint(
+    val key: IncomingRecoveryHintKey,
+    val fragmentCount: Int,
+    val encodedSize: Int,
+    val imageCrc32: Long,
+    val contactKey: String,
+)
+
+internal enum class IncomingRecoveryHintAdmission {
+    RESERVED,
+    DUPLICATE,
+    CONFLICT,
+    REJECTED,
+}
+
+/**
+ * Retains only a bounded transfer identity when a packet cannot enter the persistence queue.
+ * Fragments from the same transfer coalesce; conflicting transfer metadata never replaces
+ * the first hint, and a full registry drops the hint rather than growing memory without bound.
+ */
+internal fun reserveIncomingRecoveryHint(
+    pending: MutableStateFlow<Map<IncomingRecoveryHintKey, IncomingRecoveryHint>>,
+    hint: IncomingRecoveryHint,
+    maxPendingTransfers: Int = MAX_PENDING_INCOMING_RECOVERY_HINTS,
+): IncomingRecoveryHintAdmission {
+    require(maxPendingTransfers > 0)
+    while (true) {
+        val current = pending.value
+        val existing = current[hint.key]
+        if (existing != null) {
+            return if (existing == hint) {
+                IncomingRecoveryHintAdmission.DUPLICATE
+            } else {
+                IncomingRecoveryHintAdmission.CONFLICT
+            }
+        }
+        if (current.size >= maxPendingTransfers) return IncomingRecoveryHintAdmission.REJECTED
+        if (pending.compareAndSet(current, current + (hint.key to hint))) {
+            return IncomingRecoveryHintAdmission.RESERVED
+        }
+    }
+}
+
+private const val MAX_PENDING_INCOMING_RECOVERY_HINTS = 32
 private const val MAX_PENDING_INCOMING_FRAGMENTS = 128
 private const val MAX_PENDING_INCOMING_FRAGMENT_BYTES = 24 * 1024
 
