@@ -323,6 +323,93 @@ class ImageTransferIncomingPersistenceTest {
         assertEquals(emptyMap(), pending.value)
     }
 
+    @Test
+    fun acceptedRecoveryHintStopsWithoutConsumingMoreRounds() {
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.STOP,
+            incomingRecoveryHintRetryDecision(1, 1, IncomingRecoveryHintDispatchOutcome.ACCEPTED),
+        )
+    }
+
+    @Test
+    fun explicitLocalRejectionRetriesSameRoundWithinAttemptLimit() {
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.RETRY_SAME_ROUND,
+            incomingRecoveryHintRetryDecision(1, 1, IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT),
+        )
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.RETRY_SAME_ROUND,
+            incomingRecoveryHintRetryDecision(1, 2, IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT),
+        )
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.STOP,
+            incomingRecoveryHintRetryDecision(1, 3, IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT),
+        )
+    }
+
+    @Test
+    fun ambiguousRecoveryDispatchAdvancesRoundButNeverExceedsMaximum() {
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.ADVANCE_ROUND,
+            incomingRecoveryHintRetryDecision(1, 1, IncomingRecoveryHintDispatchOutcome.AMBIGUOUS),
+        )
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.ADVANCE_ROUND,
+            incomingRecoveryHintRetryDecision(2, 1, IncomingRecoveryHintDispatchOutcome.AMBIGUOUS),
+        )
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.STOP,
+            incomingRecoveryHintRetryDecision(3, 1, IncomingRecoveryHintDispatchOutcome.AMBIGUOUS),
+        )
+    }
+
+    @Test
+    fun recoveryRetryDecisionRejectsInvalidRoundAndAttemptState() {
+        assertFailsWith<IllegalArgumentException> {
+            incomingRecoveryHintRetryDecision(0, 1, IncomingRecoveryHintDispatchOutcome.AMBIGUOUS)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            incomingRecoveryHintRetryDecision(4, 1, IncomingRecoveryHintDispatchOutcome.AMBIGUOUS)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            incomingRecoveryHintRetryDecision(1, 0, IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT)
+        }
+    }
+
+    @Test
+    fun recoveryRetryDecisionHonorsInjectedBounds() {
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.RETRY_SAME_ROUND,
+            incomingRecoveryHintRetryDecision(
+                round = 1,
+                attemptsInRound = 1,
+                outcome = IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT,
+                maxRounds = 2,
+                maxAttemptsPerRound = 2,
+            ),
+        )
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.STOP,
+            incomingRecoveryHintRetryDecision(
+                round = 1,
+                attemptsInRound = 2,
+                outcome = IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT,
+                maxRounds = 2,
+                maxAttemptsPerRound = 2,
+            ),
+        )
+        assertEquals(
+            IncomingRecoveryHintRetryDecision.STOP,
+            incomingRecoveryHintRetryDecision(
+                round = 2,
+                attemptsInRound = 1,
+                outcome = IncomingRecoveryHintDispatchOutcome.AMBIGUOUS,
+                maxRounds = 2,
+                maxAttemptsPerRound = 2,
+            ),
+        )
+    }
+
     private fun recoveryHint(index: Int) = IncomingRecoveryHint(
         key = IncomingRecoveryHintKey(
             address = "radio-A",
