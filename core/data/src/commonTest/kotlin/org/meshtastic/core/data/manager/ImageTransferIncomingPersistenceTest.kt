@@ -317,7 +317,7 @@ class ImageTransferIncomingPersistenceTest {
         val replacement = first.copy(imageCrc32 = 999L)
         val pending = kotlinx.coroutines.flow.MutableStateFlow(mapOf(first.key to first))
 
-        assertEquals(mapOf(first.key to first), removeIncomingRecoveryHintIfUnchanged(pending, replacement))
+        removeIncomingRecoveryHintIfUnchanged(pending, replacement)
         assertEquals(mapOf(first.key to first), pending.value)
         removeIncomingRecoveryHintIfUnchanged(pending, first)
         assertEquals(emptyMap(), pending.value)

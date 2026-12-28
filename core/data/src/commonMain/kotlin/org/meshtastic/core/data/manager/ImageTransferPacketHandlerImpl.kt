@@ -710,9 +710,10 @@ class ImageTransferPacketHandlerImpl(
                     }
                     ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
                 }
-                if (paced.admitted && paced.dispatched && paced.value != null) {
+                val dispatchedHandle = paced.value
+                if (paced.admitted && paced.dispatched && dispatchedHandle != null) {
                     try {
-                        val receipt = paced.value.awaitQueueReceipt()
+                        val receipt = dispatchedHandle.awaitQueueReceipt()
                         if (isImageRecoveryRequestRetryable(receipt)) {
                             Logger.w { "Radio rejected incoming image recovery hint for imageId=${hint.key.imageId}" }
                         }
