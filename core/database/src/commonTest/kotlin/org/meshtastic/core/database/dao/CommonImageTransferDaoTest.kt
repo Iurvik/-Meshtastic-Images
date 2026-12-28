@@ -1367,13 +1367,13 @@ abstract class CommonImageTransferDaoTest {
         dao.insertOutgoingTransfer(transfer, fragments)
 
         // The process may die after the durable claim but before dispatching either fragment.
-        assertEquals(0b11, dao.claimRecoveryFragments(123L, 456L, 789L, 3, 0b11, 200L))
+        assertEquals(0b11, dao.claimRecoveryFragments(123L, 456L, 789L, 1, 0b11, 200L))
         var pending = dao.getAllRecoveryRequests(123L, 456L).single()
         assertEquals(0b11, pending.requestedMask)
         assertEquals(0, pending.dispatchedMask)
 
         // If only the first fragment was dispatched before the crash, startup replays only the suffix.
-        assertEquals(1, dao.markRecoveryFragmentDispatched(123L, 456L, 789L, 3, 0b01, 201L))
+        assertEquals(1, dao.markRecoveryFragmentDispatched(123L, 456L, 789L, 1, 0b01, 201L))
         pending = dao.getAllRecoveryRequests(123L, 456L).single()
         assertEquals(0b10, pending.requestedMask)
         assertEquals(0b01, pending.dispatchedMask)
