@@ -462,6 +462,39 @@ interface ImageTransferDao {
     }
 
     /**
+     * Applies a response only to the exact incoming recovery request still recorded in Room.
+     * Delayed responses cannot overwrite a newer round or a replacement transfer.
+     */
+    @Transaction
+    suspend fun reconcileIncomingRecoveryResponse(
+        senderNode: Long,
+        imageId: Long,
+        expectedImageCrc32: Long,
+        expectedFragmentCount: Int,
+        expectedRound: Int,
+        expectedMask: Int,
+        reconciledRound: Int,
+        updatedAt: Long,
+    ): Int {
+        if (expectedRound !in 1..3 || expectedMask <= 0 || reconciledRound !in 0..3) return 0
+        val current = getTransfer(senderNode, imageId) ?: return 0
+        if (current.isOutgoing || current.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+            current.imageCrc32 != expectedImageCrc32 ||
+            current.fragmentCount != expectedFragmentCount ||
+            current.recoveryRound != expectedRound ||
+            current.requestedMask != expectedMask
+        ) return 0
+        updateTransfer(
+            current.copy(
+                recoveryRound = reconciledRound,
+                requestedMask = 0,
+                updatedAt = maxOf(current.updatedAt, updatedAt),
+            ),
+        )
+        return 1
+    }
+
+    /**
      * Releases an incoming recovery-round reservation only when it still matches the failed send.
      * This compare-and-set prevents a stale failure from rolling back a newer round or mask.
      */

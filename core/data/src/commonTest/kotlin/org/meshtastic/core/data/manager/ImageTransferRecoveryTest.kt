@@ -52,6 +52,68 @@ class ImageTransferRecoveryTest {
     }
 
     @Test
+    fun recoveryResponsesMustMatchTheOutstandingRoundAndMask() {
+        val base = ImageTransferProtocol.RecoveryResponse(
+            imageId = 456L,
+            imageCrc32 = 99L,
+            fragmentCount = 4,
+            requestedRound = 2,
+            latestRound = 2,
+            status = ImageTransferProtocol.RecoveryResponseStatus.ACCEPTED,
+            requestedMask = 0b1011,
+            acceptedMask = 0b0010,
+        )
+        assertEquals(
+            IncomingRecoveryResponseDecision(reconciledRound = 2, shouldRetry = true),
+            incomingRecoveryResponseDecision(base, currentRound = 2, currentMask = 0b1011),
+        )
+        assertEquals(
+            IncomingRecoveryResponseDecision(reconciledRound = 2, shouldRetry = true),
+            incomingRecoveryResponseDecision(
+                base.copy(status = ImageTransferProtocol.RecoveryResponseStatus.DUPLICATE, acceptedMask = 0),
+                currentRound = 2,
+                currentMask = 0b1011,
+            ),
+        )
+        assertEquals(
+            IncomingRecoveryResponseDecision(reconciledRound = 3, shouldRetry = true),
+            incomingRecoveryResponseDecision(
+                base.copy(
+                    status = ImageTransferProtocol.RecoveryResponseStatus.STALE_ROUND,
+                    latestRound = 3,
+                    acceptedMask = 0,
+                ),
+                currentRound = 2,
+                currentMask = 0b1011,
+            ),
+        )
+        assertEquals(
+            IncomingRecoveryResponseDecision(reconciledRound = 0, shouldRetry = true),
+            incomingRecoveryResponseDecision(
+                base.copy(
+                    status = ImageTransferProtocol.RecoveryResponseStatus.FUTURE_ROUND,
+                    requestedRound = 3,
+                    latestRound = 0,
+                    acceptedMask = 0,
+                ),
+                currentRound = 3,
+                currentMask = 0b1011,
+            ),
+        )
+        assertEquals(
+            IncomingRecoveryResponseDecision(reconciledRound = 2, shouldRetry = false),
+            incomingRecoveryResponseDecision(
+                base.copy(status = ImageTransferProtocol.RecoveryResponseStatus.REJECTED, acceptedMask = 0),
+                currentRound = 2,
+                currentMask = 0b1011,
+            ),
+        )
+        assertEquals(null, incomingRecoveryResponseDecision(base, currentRound = 1, currentMask = 0b1011))
+        assertEquals(null, incomingRecoveryResponseDecision(base, currentRound = 2, currentMask = 0b0011))
+        assertEquals(null, incomingRecoveryResponseDecision(base, currentRound = 2, currentMask = 0))
+    }
+
+    @Test
     fun rejectedClaimWithoutHistoryUsesZeroAsLatestRound() {
         val request = ImageTransferProtocol.RecoveryRequest(
             imageId = 456L,

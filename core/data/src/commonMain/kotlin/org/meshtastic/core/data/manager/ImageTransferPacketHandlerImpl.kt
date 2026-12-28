@@ -168,6 +168,15 @@ class ImageTransferPacketHandlerImpl(
             handleRecoveryRequest(payload, address, packet.from.toLong() and UINT32_MAX, contactKey)
             return
         }
+        if (payload.isRecoveryResponseEnvelope()) {
+            handleRecoveryResponse(
+                payload = payload,
+                address = address,
+                responderNode = packet.from.toLong() and UINT32_MAX,
+                contactKey = contactKey,
+            )
+            return
+        }
         if (!payload.isImageFragmentEnvelope()) return
 
         val fragment = try {
@@ -320,6 +329,134 @@ class ImageTransferPacketHandlerImpl(
             }
         } finally {
             releaseIncomingFragmentPersistence(pendingIncomingFragments, persistenceKey)
+        }
+    }
+
+    /** Handles only a response correlated to the exact outstanding request for this incoming transfer. */
+    private suspend fun handleRecoveryResponse(
+        payload: ByteArray,
+        address: String,
+        responderNode: Long,
+        contactKey: String,
+    ) {
+        val response = try {
+            ImageTransferProtocol.decodeRecoveryResponse(payload)
+        } catch (exception: IllegalArgumentException) {
+            Logger.w(exception) { "Dropping malformed image recovery response" }
+            return
+        }
+        val session = radioInterfaceService.activeSession.value?.takeIf { it.address == address } ?: return
+        if (!radioInterfaceService.isSessionActive(session)) return
+
+        val transfer = retryIncomingImagePersistence {
+            databaseProvider.withDbForAddress(address) { db ->
+                db.imageTransferDao().getTransfer(responderNode, response.imageId)
+            }
+        } ?: return
+        if (transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS ||
+            transfer.imageCrc32 != response.imageCrc32 ||
+            transfer.fragmentCount != response.fragmentCount ||
+            !isRecoveryRequestOnTransferChannel(contactKey, transfer.contactKey)
+        ) return
+
+        val decision = incomingRecoveryResponseDecision(
+            response = response,
+            currentRound = transfer.recoveryRound,
+            currentMask = transfer.requestedMask,
+        ) ?: return
+        val reconciled = retryIncomingImagePersistence {
+            databaseProvider.withDbForAddress(address) { db ->
+                db.imageTransferDao().reconcileIncomingRecoveryResponse(
+                    senderNode = responderNode,
+                    imageId = response.imageId,
+                    expectedImageCrc32 = response.imageCrc32,
+                    expectedFragmentCount = response.fragmentCount,
+                    expectedRound = response.requestedRound,
+                    expectedMask = response.requestedMask,
+                    reconciledRound = decision.reconciledRound,
+                    updatedAt = nowMillis,
+                )
+            } ?: throw IllegalStateException("No active database while reconciling image recovery response")
+        }
+        if (reconciled == 1 && decision.shouldRetry) {
+            rearmIncomingRecoveryWhenIdle(
+                session = session,
+                senderNode = responderNode,
+                imageId = response.imageId,
+                expectedRound = decision.reconciledRound,
+                expectedMask = 0,
+                observedAt = transfer.lastFragmentAt,
+            )
+        }
+    }
+
+    /** Retries the same bounded recovery flow when a peer does not implement the response type. */
+    private fun armIncomingRecoveryResponseTimeout(
+        session: RadioSessionContext,
+        senderNode: Long,
+        imageId: Long,
+        round: Int,
+        requestedMask: Int,
+    ) {
+        val sessionScope = radioInterfaceService.sessionScope(session) ?: return
+        sessionScope.handledLaunch {
+            delay(RECOVERY_RESPONSE_TIMEOUT_MILLIS)
+            if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
+            val transfer = retryIncomingImagePersistence {
+                databaseProvider.withDbForAddress(session.address) { db ->
+                    db.imageTransferDao().getTransfer(senderNode, imageId)
+                }
+            } ?: return@handledLaunch
+            if (!transfer.isOutgoing && transfer.state == ImageTransferEntity.STATE_IN_PROGRESS &&
+                transfer.recoveryRound == round && transfer.requestedMask == requestedMask
+            ) {
+                rearmIncomingRecoveryWhenIdle(
+                    session = session,
+                    senderNode = senderNode,
+                    imageId = imageId,
+                    expectedRound = round,
+                    expectedMask = requestedMask,
+                    observedAt = transfer.lastFragmentAt,
+                )
+            }
+        }
+    }
+
+    /** Waits for the current per-transfer worker to release its key, then CAS-checks durable state. */
+    private fun rearmIncomingRecoveryWhenIdle(
+        session: RadioSessionContext,
+        senderNode: Long,
+        imageId: Long,
+        expectedRound: Int,
+        expectedMask: Int,
+        observedAt: Long,
+    ) {
+        val sessionScope = radioInterfaceService.sessionScope(session) ?: return
+        val scheduleKey = IncomingRecoveryScheduleKey(
+            address = session.address,
+            sessionGeneration = session.generation,
+            senderNode = senderNode,
+            imageId = imageId,
+        )
+        sessionScope.handledLaunch {
+            while (radioInterfaceService.isSessionActive(session) &&
+                scheduleKey in scheduledIncomingRecoveries.value
+            ) {
+                delay(100L)
+            }
+            if (!radioInterfaceService.isSessionActive(session)) return@handledLaunch
+            val latest = retryIncomingImagePersistence {
+                databaseProvider.withDbForAddress(session.address) { db ->
+                    db.imageTransferDao().getTransfer(senderNode, imageId)
+                }
+            } ?: return@handledLaunch
+            if (!latest.isOutgoing && latest.state == ImageTransferEntity.STATE_IN_PROGRESS &&
+                latest.recoveryRound == expectedRound &&
+                latest.requestedMask == expectedMask &&
+                latest.lastFragmentAt == observedAt
+            ) {
+                scheduleIncomingRecovery(session, senderNode, imageId, latest.lastFragmentAt)
+            }
         }
     }
 
@@ -588,6 +725,15 @@ class ImageTransferPacketHandlerImpl(
                     // An unavailable receipt is ambiguous; keep the round claimed to avoid duplicate requests.
                     Logger.w(exception) { "Image recovery request queue receipt unavailable for imageId=$imageId" }
                 }
+                // A missing application response (including from an older peer) must not strand
+                // the transfer. Retry only if this exact round/mask is still outstanding.
+                armIncomingRecoveryResponseTimeout(
+                    session = session,
+                    senderNode = senderNode,
+                    imageId = imageId,
+                    round = round,
+                    requestedMask = missingMask,
+                )
             } finally {
                 // Cancellation must not interrupt schedule-key cleanup or the final durable-state
                 // check: a newer fragment may have arrived while this worker owned the key.
@@ -1149,6 +1295,13 @@ class ImageTransferPacketHandlerImpl(
             (this[2].toInt() and 0xFF) == ImageTransferProtocol.VERSION &&
             (this[3].toInt() and 0xFF) == ImageTransferProtocol.RECOVERY_REQUEST_TYPE
 
+    private fun ByteArray.isRecoveryResponseEnvelope(): Boolean =
+        size >= 4 &&
+            (this[0].toInt() and 0xFF) == MAGIC_0 &&
+            (this[1].toInt() and 0xFF) == MAGIC_1 &&
+            (this[2].toInt() and 0xFF) == ImageTransferProtocol.VERSION &&
+            (this[3].toInt() and 0xFF) == ImageTransferProtocol.RECOVERY_RESPONSE_TYPE
+
     private fun ByteArray.isImageFragmentEnvelope(): Boolean =
         size >= 4 &&
             (this[0].toInt() and 0xFF) == MAGIC_0 &&
@@ -1167,6 +1320,7 @@ class ImageTransferPacketHandlerImpl(
         const val MAX_RECOVERY_ROUNDS = 3
         const val REJECTED_RECOVERY_RETRY_DELAY_MILLIS = 5_000L
         const val AMBIGUOUS_RECOVERY_RETRY_DELAY_MILLIS = 60_000L
+        const val RECOVERY_RESPONSE_TIMEOUT_MILLIS = 60_000L
         const val RECOVERY_READINESS_POLL_MILLIS = 1_000L
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
@@ -1203,6 +1357,51 @@ internal fun recoveryRequestForRejectedIncomingFragment(
     return request
 }
 
+
+internal data class IncomingRecoveryResponseDecision(
+    val reconciledRound: Int,
+    val shouldRetry: Boolean,
+)
+
+/** Accepts only a response for the exact outstanding request and reconciles sender round state. */
+internal fun incomingRecoveryResponseDecision(
+    response: ImageTransferProtocol.RecoveryResponse,
+    currentRound: Int,
+    currentMask: Int,
+): IncomingRecoveryResponseDecision? {
+    if (currentMask == 0 ||
+        response.requestedRound != currentRound ||
+        response.requestedMask != currentMask ||
+        response.latestRound !in 0..3
+    ) return null
+
+    return when (response.status) {
+        ImageTransferProtocol.RecoveryResponseStatus.ACCEPTED,
+        ImageTransferProtocol.RecoveryResponseStatus.DUPLICATE,
+        -> if (response.latestRound == response.requestedRound) {
+            IncomingRecoveryResponseDecision(response.requestedRound, shouldRetry = true)
+        } else {
+            null
+        }
+
+        ImageTransferProtocol.RecoveryResponseStatus.STALE_ROUND ->
+            if (response.latestRound > response.requestedRound) {
+                IncomingRecoveryResponseDecision(response.latestRound, shouldRetry = true)
+            } else {
+                null
+            }
+
+        ImageTransferProtocol.RecoveryResponseStatus.FUTURE_ROUND ->
+            if (response.latestRound < response.requestedRound - 1) {
+                IncomingRecoveryResponseDecision(response.latestRound, shouldRetry = true)
+            } else {
+                null
+            }
+
+        ImageTransferProtocol.RecoveryResponseStatus.REJECTED ->
+            IncomingRecoveryResponseDecision(response.requestedRound, shouldRetry = false)
+    }
+}
 
 internal enum class IncomingRecoveryReadinessDecision {
     READY,
