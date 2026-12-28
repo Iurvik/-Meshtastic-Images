@@ -521,10 +521,10 @@ class ImageTransferPacketHandlerImpl(
                         it.portnum = PortNum.PRIVATE_APP
                         it.payload = requestPayload.toByteString()
                     }.build()
-                    val hopLimit = readyClient.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                    val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
                         ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
                     val packet = MeshPacket.Builder().also {
-                        it.from = readyNodeNum
+                        it.from = nodeNum
                         it.to = NodeAddress.NODENUM_BROADCAST
                         it.channel = channel
                         it.id = client.nextPacketId().raw
@@ -701,13 +701,13 @@ class ImageTransferPacketHandlerImpl(
                         it.portnum = PortNum.PRIVATE_APP
                         it.payload = payload.toByteString()
                     }.build()
-                    val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                    val hopLimit = readyClient.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
                         ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
                     val packet = MeshPacket.Builder().also {
-                        it.from = nodeNum
+                        it.from = readyNodeNum
                         it.to = NodeAddress.NODENUM_BROADCAST
                         it.channel = channel
-                        it.id = client.nextPacketId().raw
+                        it.id = readyClient.nextPacketId().raw
                         it.want_ack = false
                         it.hop_limit = hopLimit
                         it.decoded = data
