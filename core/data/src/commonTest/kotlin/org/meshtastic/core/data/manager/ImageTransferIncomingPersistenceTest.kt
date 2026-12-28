@@ -310,6 +310,19 @@ class ImageTransferIncomingPersistenceTest {
         assertEquals(1, pending.value.size)
     }
 
+
+    @Test
+    fun rejectedRecoveryHintCanBeRemovedWithoutClearingAReplacement() {
+        val first = recoveryHint(index = 0)
+        val replacement = first.copy(imageCrc32 = 999L)
+        val pending = kotlinx.coroutines.flow.MutableStateFlow(mapOf(first.key to first))
+
+        assertEquals(mapOf(first.key to first), removeIncomingRecoveryHintIfUnchanged(pending, replacement))
+        assertEquals(mapOf(first.key to first), pending.value)
+        removeIncomingRecoveryHintIfUnchanged(pending, first)
+        assertEquals(emptyMap(), pending.value)
+    }
+
     private fun recoveryHint(index: Int) = IncomingRecoveryHint(
         key = IncomingRecoveryHintKey(
             address = "radio-A",
