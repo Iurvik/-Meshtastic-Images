@@ -1348,6 +1348,39 @@ abstract class CommonImageTransferDaoTest {
     }
 
     @Test
+    fun pendingRecoveryClaimsRemainResumableAfterProcessRestart() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val transfer = ImageTransferEntity(
+            senderNode = 123L, imageId = 456L, fragmentCount = 2, encodedSize = 6,
+            imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+            createdAt = 100L, updatedAt = 100L, lastFragmentAt = 100L,
+        )
+        val fragments = (0..1).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte(), 2, 3),
+                status = ImageTransferFragmentEntity.STATUS_PENDING, updatedAt = 100L,
+            )
+        }
+        dao.insertOutgoingTransfer(transfer, fragments)
+
+        // The process may die after the durable claim but before dispatching either fragment.
+        assertEquals(0b11, dao.claimRecoveryFragments(123L, 456L, 789L, 3, 0b11, 200L))
+        var pending = dao.getAllRecoveryRequests(123L, 456L).single()
+        assertEquals(0b11, pending.requestedMask)
+        assertEquals(0, pending.dispatchedMask)
+
+        // If only the first fragment was dispatched before the crash, startup replays only the suffix.
+        assertEquals(1, dao.markRecoveryFragmentDispatched(123L, 456L, 789L, 3, 0b01, 201L))
+        pending = dao.getAllRecoveryRequests(123L, 456L).single()
+        assertEquals(0b10, pending.requestedMask)
+        assertEquals(0b01, pending.dispatchedMask)
+        assertEquals(1, dao.getOutgoingTransfersInProgress().size)
+    }
+
+    @Test
     fun explicitRecoveryRejectionReleasesAggregateBudgetForRetry() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db
