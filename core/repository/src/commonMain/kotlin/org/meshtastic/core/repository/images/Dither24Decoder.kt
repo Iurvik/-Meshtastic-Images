@@ -256,7 +256,7 @@ object Dither24Decoder {
         layers.map { contours ->
             val outers = contours.filter { signedArea(it) > 0 }.map(::bounds)
             contours.filter { contour ->
-                signedArea(contour) > 0 || outers.any { outer -> contains(outer, bounds(contour)) }
+                signedArea(contour) > 0 || outers.any { outer -> contains(bounds(contour), outer) }
             }
         }
 
