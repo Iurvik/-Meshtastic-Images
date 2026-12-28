@@ -628,8 +628,12 @@ class ImageTransferPacketHandlerImpl(
      * A positive local queue receipt ends the sequence: it is not a remote delivery ACK.
      */
     private fun scheduleRejectedIncomingRecovery(session: RadioSessionContext, hint: IncomingRecoveryHint) {
-        val sessionScope = radioInterfaceService.sessionScope(session) ?: return
-        if (!radioInterfaceService.isSessionActive(session)) return
+        val sessionScope = radioInterfaceService.sessionScope(session)
+        if (sessionScope == null || !radioInterfaceService.isSessionActive(session)) {
+            // Hints are bound to one session generation; a closed session can never consume them.
+            removeIncomingRecoveryHintIfUnchanged(pendingIncomingRecoveryHints, hint)
+            return
+        }
         val scheduleKey = IncomingRecoveryScheduleKey(
             address = hint.key.address,
             sessionGeneration = hint.key.sessionGeneration,
@@ -644,6 +648,7 @@ class ImageTransferPacketHandlerImpl(
         var workerStarted = false
         val worker = sessionScope.handledLaunch(start = CoroutineStart.UNDISPATCHED) {
             workerStarted = true
+            var retainHintForRetry = false
             try {
                 delay(RECOVERY_QUIET_PERIOD_MILLIS)
                 delay(Random.nextLong(MIN_RECOVERY_JITTER_MILLIS, MAX_RECOVERY_JITTER_MILLIS + 1))
@@ -653,7 +658,17 @@ class ImageTransferPacketHandlerImpl(
                 val channel = try {
                     imageTransferChannel(hint.contactKey)
                 } catch (exception: IllegalArgumentException) {
+                    // Invalid contact keys are permanent: retrying this hint cannot repair them.
                     Logger.w(exception) { "Cannot resolve channel for rejected image recovery hint ${hint.key.imageId}" }
+                    return@handledLaunch
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    // Preserve the bounded hint. A later fragment for this transfer can re-arm it.
+                    retainHintForRetry = true
+                    Logger.w(exception) {
+                        "Temporary channel resolution failure for rejected image recovery hint ${hint.key.imageId}"
+                    }
                     return@handledLaunch
                 }
                 var round = 1
@@ -778,7 +793,9 @@ class ImageTransferPacketHandlerImpl(
             } catch (exception: Exception) {
                 Logger.w(exception) { "Rejected incoming image recovery sequence failed" }
             } finally {
-                removeIncomingRecoveryHintIfUnchanged(pendingIncomingRecoveryHints, hint)
+                if (!retainHintForRetry) {
+                    removeIncomingRecoveryHintIfUnchanged(pendingIncomingRecoveryHints, hint)
+                }
                 scheduledIncomingRecoveries.update { it - scheduleKey }
             }
         }

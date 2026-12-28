@@ -9,6 +9,20 @@ import org.meshtastic.sdk.QueueReceipt
 
 class ImageTransferRecoveryTest {
     @Test
+    fun staleSessionRecoveryHintCanBeRemovedWithoutAffectingReplacement() {
+        val key = IncomingRecoveryHintKey("radio-A", 7L, 123L, 456L)
+        val oldHint = IncomingRecoveryHint(key, 4, 512, 99L, "2^all")
+        val replacement = oldHint.copy(sessionGeneration = 8L)
+        val pending = kotlinx.coroutines.flow.MutableStateFlow(mapOf(key to replacement))
+
+        removeIncomingRecoveryHintIfUnchanged(pending, oldHint)
+        assertEquals(mapOf(key to replacement), pending.value)
+
+        removeIncomingRecoveryHintIfUnchanged(pending, replacement)
+        assertTrue(pending.value.isEmpty())
+    }
+
+    @Test
     fun recoveryRequestMustMatchTheOriginalBroadcastChannel() {
         assertTrue(isRecoveryRequestOnTransferChannel("2^all", "2^all"))
         assertFalse(isRecoveryRequestOnTransferChannel("3^all", "2^all"))
