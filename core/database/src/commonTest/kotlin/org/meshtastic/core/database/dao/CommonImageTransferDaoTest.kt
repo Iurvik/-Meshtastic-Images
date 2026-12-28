@@ -559,6 +559,98 @@ abstract class CommonImageTransferDaoTest {
 
 
     @Test
+    fun typedRecoveryClaimReportsAcceptedDuplicateAndCurrentRound() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 3, encodedSize = 9,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+        dao.insertFragmentsIgnore((0 until 3).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            )
+        })
+
+        val accepted = dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 1, 0b010, 20L)
+        assertEquals(RecoveryFragmentClaimStatus.ACCEPTED, accepted.status)
+        assertEquals(1, accepted.latestRound)
+        assertEquals(0b010, accepted.requestedMask)
+        assertEquals(0b010, accepted.acceptedMask)
+
+        val duplicate = dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 1, 0b010, 21L)
+        assertEquals(RecoveryFragmentClaimStatus.DUPLICATE, duplicate.status)
+        assertEquals(1, duplicate.latestRound)
+        assertEquals(0, duplicate.acceptedMask)
+    }
+
+    @Test
+    fun typedRecoveryClaimReportsStaleAndFutureRoundsWithoutChangingReservations() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 4, encodedSize = 12,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+        dao.insertFragmentsIgnore((0 until 4).map { index ->
+            ImageTransferFragmentEntity(
+                senderNode = 123L, imageId = 456L, fragmentIndex = index,
+                fragmentData = byteArrayOf(index.toByte()), status = ImageTransferFragmentEntity.STATUS_DISPATCHED,
+                updatedAt = 10L,
+            )
+        })
+        assertEquals(
+            RecoveryFragmentClaimStatus.ACCEPTED,
+            dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 1, 0b0001, 20L).status,
+        )
+        assertEquals(
+            RecoveryFragmentClaimStatus.ACCEPTED,
+            dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 2, 0b0010, 21L).status,
+        )
+
+        val stale = dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 1, 0b0100, 22L)
+        assertEquals(RecoveryFragmentClaimStatus.STALE_ROUND, stale.status)
+        assertEquals(2, stale.latestRound)
+        val future = dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 4, 0b0100, 23L)
+        assertEquals(RecoveryFragmentClaimStatus.FUTURE_ROUND, future.status)
+        assertEquals(2, future.latestRound)
+        assertEquals(listOf(1, 2), dao.getRecoveryRequests(123L, 456L, 900L).map { it.round })
+    }
+
+    @Test
+    fun typedRecoveryClaimRejectsUnavailableFragmentsAndInvalidTransferRequests() = runTest {
+        val db = getInMemoryDatabaseBuilder().build()
+        database = db
+        val dao = db.imageTransferDao()
+        val missing = dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 1, 1, 20L)
+        assertEquals(RecoveryFragmentClaimStatus.REJECTED, missing.status)
+        assertEquals(null, missing.latestRound)
+
+        dao.insertTransfer(
+            ImageTransferEntity(
+                senderNode = 123L, imageId = 456L, fragmentCount = 2, encodedSize = 6,
+                imageCrc32 = 789L, isOutgoing = true, contactKey = "0!123",
+                createdAt = 10L, updatedAt = 10L, lastFragmentAt = 10L,
+            ),
+        )
+        val unavailable = dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 1, 1, 21L)
+        assertEquals(RecoveryFragmentClaimStatus.REJECTED, unavailable.status)
+        assertEquals(0, unavailable.acceptedMask)
+        val invalidMask = dao.claimRecoveryFragmentsWithResult(123L, 456L, 900L, 1, 0b100, 22L)
+        assertEquals(RecoveryFragmentClaimStatus.REJECTED, invalidMask.status)
+    }
+
+    @Test
     fun sameRecoveryRoundUnionsOnlyNewFragmentRequests() = runTest {
         val db = getInMemoryDatabaseBuilder().build()
         database = db

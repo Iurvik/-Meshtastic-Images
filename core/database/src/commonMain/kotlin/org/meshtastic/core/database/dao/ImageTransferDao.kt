@@ -27,6 +27,22 @@ private const val MAX_RECOVERY_FRAGMENTS_PER_REQUEST = 16
 private const val MAX_RECOVERY_DISPATCHES_PER_TRANSFER = 48
 const val INCOMING_TRANSFER_ADMISSION_REJECTED = -2L
 
+enum class RecoveryFragmentClaimStatus {
+    ACCEPTED,
+    DUPLICATE,
+    STALE_ROUND,
+    FUTURE_ROUND,
+    REJECTED,
+}
+
+data class RecoveryFragmentClaimResult(
+    val status: RecoveryFragmentClaimStatus,
+    val latestRound: Int?,
+    val requestedMask: Int,
+    val acceptedMask: Int,
+)
+
+
 @Dao
 interface ImageTransferDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -233,7 +249,10 @@ interface ImageTransferDao {
      * Claims requested fragments independently for each receiver. Recovery rounds are local to a receiver;
      * sharing a single round on image_transfer would let one peer suppress another peer's delayed request.
      */
-    @Transaction
+    /**
+     * Compatibility wrapper for existing recovery dispatch callers. The typed result is used
+     * by the protocol response path so a zero mask is no longer ambiguous.
+     */
     suspend fun claimRecoveryFragments(
         senderNode: Long,
         imageId: Long,
@@ -241,34 +260,92 @@ interface ImageTransferDao {
         round: Int,
         requestedMask: Int,
         updatedAt: Long,
-    ): Int {
-        val transfer = getTransfer(senderNode, imageId) ?: return 0
-        if (!transfer.isOutgoing || transfer.state != ImageTransferEntity.STATE_IN_PROGRESS) return 0
+    ): Int = claimRecoveryFragmentsWithResult(
+        senderNode = senderNode,
+        imageId = imageId,
+        requesterNode = requesterNode,
+        round = round,
+        requestedMask = requestedMask,
+        updatedAt = updatedAt,
+    ).acceptedMask
 
-        if (requestedMask <= 0 || requestedMask.countOneBits() > MAX_RECOVERY_FRAGMENTS_PER_REQUEST) return 0
+    /**
+     * Claims requested fragments independently for each receiver and preserves why a claim
+     * was not accepted. Recovery rounds are local to a receiver.
+     */
+    @Transaction
+    suspend fun claimRecoveryFragmentsWithResult(
+        senderNode: Long,
+        imageId: Long,
+        requesterNode: Long,
+        round: Int,
+        requestedMask: Int,
+        updatedAt: Long,
+    ): RecoveryFragmentClaimResult {
+        fun result(
+            status: RecoveryFragmentClaimStatus,
+            latestRound: Int?,
+            acceptedMask: Int = 0,
+        ) = RecoveryFragmentClaimResult(status, latestRound, requestedMask, acceptedMask)
+
+        val transfer = getTransfer(senderNode, imageId)
+        if (transfer == null || !transfer.isOutgoing ||
+            transfer.state != ImageTransferEntity.STATE_IN_PROGRESS
+        ) {
+            return result(RecoveryFragmentClaimStatus.REJECTED, null)
+        }
+        if (requestedMask <= 0 || requestedMask.countOneBits() > MAX_RECOVERY_FRAGMENTS_PER_REQUEST) {
+            return result(RecoveryFragmentClaimStatus.REJECTED, null)
+        }
 
         val previousRequests = getRecoveryRequests(senderNode, imageId, requesterNode)
         val allRequests = getAllRecoveryRequests(senderNode, imageId)
-        if (previousRequests.isEmpty() && allRequests.map { it.requesterNode }.distinct().size >= MAX_RECOVERY_REQUESTERS_PER_TRANSFER) return 0
         val latestRound = previousRequests.maxOfOrNull { it.round }
-        // The first request must start at round one. Thereafter a peer may retry its current
-        // round, or advance exactly one round; skipping ahead lets forged requests exhaust the
-        // receiver's bounded recovery budget before legitimate retries arrive.
-        if (round !in 1..3 || (latestRound == null && round != 1) ||
-            (latestRound != null && round !in latestRound..(latestRound + 1))
-        ) return 0
+        if (previousRequests.isEmpty() &&
+            allRequests.map { it.requesterNode }.distinct().size >= MAX_RECOVERY_REQUESTERS_PER_TRANSFER
+        ) {
+            return result(RecoveryFragmentClaimStatus.REJECTED, latestRound)
+        }
 
-        // A reservation suppresses duplicates only within its own round. A later round must
-        // be exactly the next round and may retry fragments whose earlier dispatch was lost.
+        if (latestRound != null && round < latestRound) {
+            return result(RecoveryFragmentClaimStatus.STALE_ROUND, latestRound)
+        }
+        if ((latestRound == null && round > 1) ||
+            (latestRound != null && round > latestRound + 1)
+        ) {
+            return result(RecoveryFragmentClaimStatus.FUTURE_ROUND, latestRound)
+        }
+        if (round !in 1..3) {
+            return result(
+                if (round < 1) RecoveryFragmentClaimStatus.STALE_ROUND
+                else RecoveryFragmentClaimStatus.REJECTED,
+                latestRound,
+            )
+        }
+
         val currentRound = previousRequests.firstOrNull { it.round == round }
+        val allowedMask = (1 shl transfer.fragmentCount) - 1
+        if ((requestedMask and allowedMask) != requestedMask) {
+            return result(RecoveryFragmentClaimStatus.REJECTED, latestRound)
+        }
         val availableMask = getFragments(senderNode, imageId).fold(0) { mask, fragment ->
             mask or (1 shl fragment.fragmentIndex)
         }
         val alreadyClaimedInRound = currentRound?.requestedMask ?: 0
         val newMask = requestedMask and alreadyClaimedInRound.inv() and availableMask
-        if (newMask == 0) return 0
+        if (newMask == 0) {
+            val duplicateMask = requestedMask and alreadyClaimedInRound
+            return result(
+                if (duplicateMask == requestedMask) RecoveryFragmentClaimStatus.DUPLICATE
+                else RecoveryFragmentClaimStatus.REJECTED,
+                latestRound,
+            )
+        }
+
         val usedBudget = allRequests.sumOf { (it.requestedMask or it.dispatchedMask).countOneBits() }
-        if (usedBudget + newMask.countOneBits() > MAX_RECOVERY_DISPATCHES_PER_TRANSFER) return 0
+        if (usedBudget + newMask.countOneBits() > MAX_RECOVERY_DISPATCHES_PER_TRANSFER) {
+            return result(RecoveryFragmentClaimStatus.REJECTED, latestRound)
+        }
 
         val next = if (currentRound == null) {
             ImageTransferRecoveryRequestEntity(
@@ -287,7 +364,7 @@ interface ImageTransferDao {
             )
         }
         if (currentRound == null) insertRecoveryRequestIgnore(next) else updateRecoveryRequest(next)
-        return newMask
+        return result(RecoveryFragmentClaimStatus.ACCEPTED, maxOf(latestRound ?: 0, round), newMask)
     }
 
     @Query(
