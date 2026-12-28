@@ -9,8 +9,10 @@ object ImageTransferProtocol {
     const val VERSION = 1
     const val IMAGE_FRAGMENT_TYPE = 1
     const val RECOVERY_REQUEST_TYPE = 2
+    const val RECOVERY_RESPONSE_TYPE = 3
     const val IMAGE_FRAGMENT_HEADER_SIZE = 18
     const val RECOVERY_REQUEST_SIZE = 20
+    const val RECOVERY_RESPONSE_SIZE = 20
     const val MAX_FRAGMENT_COUNT = 16
     const val MAX_CODEC_FRAGMENT_SIZE = 192
     const val MAX_ENCODED_SIZE = MAX_FRAGMENT_COUNT * MAX_CODEC_FRAGMENT_SIZE
@@ -37,6 +39,31 @@ object ImageTransferProtocol {
         val fragmentCount: Int,
         val round: Int,
         val missingMask: Int,
+    )
+
+    enum class RecoveryResponseStatus(val wireValue: Int) {
+        ACCEPTED(1),
+        DUPLICATE(2),
+        STALE_ROUND(3),
+        FUTURE_ROUND(4),
+        REJECTED(5);
+
+        companion object {
+            fun fromWireValue(value: Int): RecoveryResponseStatus =
+                entries.firstOrNull { it.wireValue == value }
+                    ?: throw IllegalArgumentException("Unknown recovery response status")
+        }
+    }
+
+    data class RecoveryResponse(
+        val imageId: Long,
+        val imageCrc32: Long,
+        val fragmentCount: Int,
+        val requestedRound: Int,
+        val latestRound: Int,
+        val status: RecoveryResponseStatus,
+        val requestedMask: Int,
+        val acceptedMask: Int,
     )
 
     fun encodeImageFragment(packet: ImageFragmentPacket): ByteArray {
@@ -97,6 +124,59 @@ object ImageTransferProtocol {
             round = bytes[17].toInt() and 0xFF,
             missingMask = readUInt16(bytes, 18),
         ).also(::validateRecoveryRequest)
+    }
+
+    fun encodeRecoveryResponse(response: RecoveryResponse): ByteArray {
+        validateRecoveryResponse(response)
+        return ByteArray(RECOVERY_RESPONSE_SIZE).also { result ->
+            writeMagicAndType(result, RECOVERY_RESPONSE_TYPE)
+            writeUInt32(result, 4, response.imageId)
+            writeUInt32(result, 8, response.imageCrc32)
+            result[12] = response.fragmentCount.toByte()
+            result[13] = response.requestedRound.toByte()
+            result[14] = response.latestRound.toByte()
+            result[15] = response.status.wireValue.toByte()
+            writeUInt16(result, 16, response.requestedMask)
+            writeUInt16(result, 18, response.acceptedMask)
+        }
+    }
+
+    fun decodeRecoveryResponse(bytes: ByteArray): RecoveryResponse {
+        require(bytes.size == RECOVERY_RESPONSE_SIZE) { "Invalid RECOVERY_RESPONSE packet length" }
+        validateMagicAndType(bytes, RECOVERY_RESPONSE_TYPE)
+        return RecoveryResponse(
+            imageId = readUInt32(bytes, 4),
+            imageCrc32 = readUInt32(bytes, 8),
+            fragmentCount = bytes[12].toInt() and 0xFF,
+            requestedRound = bytes[13].toInt() and 0xFF,
+            latestRound = bytes[14].toInt() and 0xFF,
+            status = RecoveryResponseStatus.fromWireValue(bytes[15].toInt() and 0xFF),
+            requestedMask = readUInt16(bytes, 16),
+            acceptedMask = readUInt16(bytes, 18),
+        ).also(::validateRecoveryResponse)
+    }
+
+    private fun validateRecoveryResponse(response: RecoveryResponse) {
+        require(response.imageId in 1L..UINT32_MAX) { "imageId must be a non-zero uint32" }
+        require(response.imageCrc32 in 0L..UINT32_MAX) { "imageCrc32 must be a uint32" }
+        require(response.fragmentCount in 1..MAX_FRAGMENT_COUNT) { "Invalid fragmentCount" }
+        require(response.requestedRound in 1..MAX_RECOVERY_ROUNDS) { "Invalid requested recovery round" }
+        require(response.latestRound in 0..MAX_RECOVERY_ROUNDS) { "Invalid latest recovery round" }
+        val allowedMask = (1 shl response.fragmentCount) - 1
+        require(
+            response.requestedMask in 1..0xFFFF &&
+                (response.requestedMask and allowedMask) == response.requestedMask,
+        ) { "requestedMask must be non-zero and contain only valid fragment bits" }
+        require(
+            response.acceptedMask in 0..0xFFFF &&
+                (response.acceptedMask and allowedMask) == response.acceptedMask &&
+                (response.acceptedMask and response.requestedMask) == response.acceptedMask,
+        ) { "acceptedMask must be a subset of requestedMask" }
+        if (response.status == RecoveryResponseStatus.ACCEPTED) {
+            require(response.acceptedMask != 0) { "ACCEPTED response must include accepted fragments" }
+        } else {
+            require(response.acceptedMask == 0) { "Non-ACCEPTED response cannot include accepted fragments" }
+        }
     }
 
     private fun validateImageFragment(packet: ImageFragmentPacket) {

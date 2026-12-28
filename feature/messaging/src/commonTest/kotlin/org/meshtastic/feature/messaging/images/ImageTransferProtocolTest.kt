@@ -162,6 +162,91 @@ class ImageTransferProtocolTest {
         }
     }
 
+
+    @Test
+    fun recoveryResponseRoundTripsWithFixedWireLayout() {
+        val response = ImageTransferProtocol.RecoveryResponse(
+            imageId = 0xFEDC_BA98L,
+            imageCrc32 = 0x1020_3040L,
+            fragmentCount = 16,
+            requestedRound = 2,
+            latestRound = 2,
+            status = ImageTransferProtocol.RecoveryResponseStatus.ACCEPTED,
+            requestedMask = 0x8001,
+            acceptedMask = 0x8001,
+        )
+        val encoded = ImageTransferProtocol.encodeRecoveryResponse(response)
+
+        assertEquals(20, encoded.size)
+        assertContentEquals(
+            byteArrayOf(
+                0x4D, 0x49, 1, 3,
+                0xFE.toByte(), 0xDC.toByte(), 0xBA.toByte(), 0x98.toByte(),
+                0x10, 0x20, 0x30, 0x40,
+                16, 2, 2, 1,
+                0x80.toByte(), 0x01, 0x80.toByte(), 0x01,
+            ),
+            encoded,
+        )
+        assertEquals(response, ImageTransferProtocol.decodeRecoveryResponse(encoded))
+    }
+
+    @Test
+    fun recoveryResponseSupportsAllDefinedStatuses() {
+        val base = ImageTransferProtocol.RecoveryResponse(
+            imageId = 1,
+            imageCrc32 = 0,
+            fragmentCount = 2,
+            requestedRound = 1,
+            latestRound = 0,
+            status = ImageTransferProtocol.RecoveryResponseStatus.REJECTED,
+            requestedMask = 3,
+            acceptedMask = 0,
+        )
+        ImageTransferProtocol.RecoveryResponseStatus.entries.forEach { status ->
+            val acceptedMask = if (status == ImageTransferProtocol.RecoveryResponseStatus.ACCEPTED) 1 else 0
+            val response = base.copy(status = status, acceptedMask = acceptedMask)
+            assertEquals(response, ImageTransferProtocol.decodeRecoveryResponse(
+                ImageTransferProtocol.encodeRecoveryResponse(response),
+            ))
+        }
+    }
+
+    @Test
+    fun rejectsMalformedRecoveryResponses() {
+        val base = ImageTransferProtocol.RecoveryResponse(
+            imageId = 1,
+            imageCrc32 = 0,
+            fragmentCount = 2,
+            requestedRound = 1,
+            latestRound = 0,
+            status = ImageTransferProtocol.RecoveryResponseStatus.REJECTED,
+            requestedMask = 3,
+            acceptedMask = 0,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            ImageTransferProtocol.encodeRecoveryResponse(base.copy(requestedMask = 0))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ImageTransferProtocol.encodeRecoveryResponse(base.copy(acceptedMask = 1))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ImageTransferProtocol.encodeRecoveryResponse(
+                base.copy(status = ImageTransferProtocol.RecoveryResponseStatus.ACCEPTED, acceptedMask = 0),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ImageTransferProtocol.encodeRecoveryResponse(base.copy(latestRound = 4))
+        }
+        val unknownStatus = ImageTransferProtocol.encodeRecoveryResponse(base).also { it[15] = 99 }
+        assertFailsWith<IllegalArgumentException> {
+            ImageTransferProtocol.decodeRecoveryResponse(unknownStatus)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ImageTransferProtocol.decodeRecoveryResponse(ByteArray(19))
+        }
+    }
+
     @Test
     fun crc16MatchesCcittFalseCheckValue() {
         assertEquals(0x29B1, ImageTransferCrc16.calculate("123456789".encodeToByteArray()))
