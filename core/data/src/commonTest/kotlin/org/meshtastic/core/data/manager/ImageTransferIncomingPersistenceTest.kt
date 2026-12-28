@@ -435,4 +435,52 @@ class ImageTransferIncomingPersistenceTest {
         fragmentData = data.encodeToByteArray().toList(),
     )
 
+
+    @Test
+    fun rejectedRecoveryWaitsWhenClientIsNotReadyWithinActiveSession() {
+        assertEquals(
+            IncomingRecoveryReadinessDecision.WAIT,
+            incomingRecoveryReadinessDecision(
+                sessionActive = true,
+                clientAvailable = false,
+                identityAvailable = true,
+            ),
+        )
+    }
+
+    @Test
+    fun rejectedRecoveryWaitsWhenHandshakeIdentityIsNotReady() {
+        assertEquals(
+            IncomingRecoveryReadinessDecision.WAIT,
+            incomingRecoveryReadinessDecision(
+                sessionActive = true,
+                clientAvailable = true,
+                identityAvailable = false,
+            ),
+        )
+    }
+
+    @Test
+    fun rejectedRecoveryStopsWhenItsRadioSessionEnds() {
+        assertEquals(
+            IncomingRecoveryReadinessDecision.STOP,
+            incomingRecoveryReadinessDecision(
+                sessionActive = false,
+                clientAvailable = false,
+                identityAvailable = false,
+            ),
+        )
+    }
+
+    @Test
+    fun rejectedRecoveryIsReadyOnlyWhenClientAndIdentityBelongToActiveSession() {
+        assertEquals(
+            IncomingRecoveryReadinessDecision.READY,
+            incomingRecoveryReadinessDecision(
+                sessionActive = true,
+                clientAvailable = true,
+                identityAvailable = true,
+            ),
+        )
+    }
 }

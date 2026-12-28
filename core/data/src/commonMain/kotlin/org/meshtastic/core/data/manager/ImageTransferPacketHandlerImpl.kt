@@ -521,10 +521,10 @@ class ImageTransferPacketHandlerImpl(
                         it.portnum = PortNum.PRIVATE_APP
                         it.payload = requestPayload.toByteString()
                     }.build()
-                    val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                    val hopLimit = readyClient.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
                         ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
                     val packet = MeshPacket.Builder().also {
-                        it.from = nodeNum
+                        it.from = readyNodeNum
                         it.to = NodeAddress.NODENUM_BROADCAST
                         it.channel = channel
                         it.id = client.nextPacketId().raw
@@ -663,8 +663,25 @@ class ImageTransferPacketHandlerImpl(
                     radioInterfaceService.isSessionActive(session) &&
                     pendingIncomingRecoveryHints.value[hint.key] == hint
                 ) {
-                    val client = radioInterfaceService.clientForSession(session) ?: break
-                    val nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value) ?: break
+                    var client = radioInterfaceService.clientForSession(session)
+                    var nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value)
+                    while (
+                        incomingRecoveryReadinessDecision(
+                            sessionActive = radioInterfaceService.isSessionActive(session),
+                            clientAvailable = client != null,
+                            identityAvailable = nodeNum != null,
+                        ) == IncomingRecoveryReadinessDecision.WAIT &&
+                        pendingIncomingRecoveryHints.value[hint.key] == hint
+                    ) {
+                        delay(RECOVERY_READINESS_POLL_MILLIS)
+                        client = radioInterfaceService.clientForSession(session)
+                        nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value)
+                    }
+                    if (!radioInterfaceService.isSessionActive(session) ||
+                        pendingIncomingRecoveryHints.value[hint.key] != hint
+                    ) return@handledLaunch
+                    val readyClient = client ?: return@handledLaunch
+                    val readyNodeNum = nodeNum ?: return@handledLaunch
                     val request = recoveryRequestForRejectedIncomingFragment(
                         IncomingFragmentPersistenceKey(
                             address = hint.key.address,
@@ -1025,6 +1042,7 @@ class ImageTransferPacketHandlerImpl(
         const val MAX_RECOVERY_ROUNDS = 3
         const val REJECTED_RECOVERY_RETRY_DELAY_MILLIS = 5_000L
         const val AMBIGUOUS_RECOVERY_RETRY_DELAY_MILLIS = 60_000L
+        const val RECOVERY_READINESS_POLL_MILLIS = 1_000L
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
     }
@@ -1060,6 +1078,23 @@ internal fun recoveryRequestForRejectedIncomingFragment(
     return request
 }
 
+
+internal enum class IncomingRecoveryReadinessDecision {
+    READY,
+    WAIT,
+    STOP,
+}
+
+/** Wait only for readiness inside the same admitted radio session. */
+internal fun incomingRecoveryReadinessDecision(
+    sessionActive: Boolean,
+    clientAvailable: Boolean,
+    identityAvailable: Boolean,
+): IncomingRecoveryReadinessDecision = when {
+    !sessionActive -> IncomingRecoveryReadinessDecision.STOP
+    clientAvailable && identityAvailable -> IncomingRecoveryReadinessDecision.READY
+    else -> IncomingRecoveryReadinessDecision.WAIT
+}
 
 internal enum class IncomingRecoveryHintDispatchOutcome {
     ACCEPTED,
