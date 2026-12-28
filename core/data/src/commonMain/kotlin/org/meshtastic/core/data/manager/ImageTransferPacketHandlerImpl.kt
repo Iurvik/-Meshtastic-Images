@@ -622,9 +622,10 @@ class ImageTransferPacketHandlerImpl(
 
 
     /**
-     * Sends one bounded full-transfer recovery hint for a packet rejected before Room admission.
-     * No durable incoming row is required: the hint carries the sender/transfer identity retained
-     * in the capped in-memory registry. A fresh rejected packet can seed another attempt later.
+     * Sends a bounded recovery sequence for a fragment rejected before Room admission.
+     * Explicit local rejection retries the same protocol round; an ambiguous dispatch advances
+     * one round after a delay so the sender can safely re-claim fragments if it saw the request.
+     * A positive local queue receipt ends the sequence: it is not a remote delivery ACK.
      */
     private fun scheduleRejectedIncomingRecovery(session: RadioSessionContext, hint: IncomingRecoveryHint) {
         val sessionScope = radioInterfaceService.sessionScope(session) ?: return
@@ -655,78 +656,110 @@ class ImageTransferPacketHandlerImpl(
                     Logger.w(exception) { "Cannot resolve channel for rejected image recovery hint ${hint.key.imageId}" }
                     return@handledLaunch
                 }
-                val client = radioInterfaceService.clientForSession(session) ?: return@handledLaunch
-                val nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value)
-                    ?: return@handledLaunch
-                val request = recoveryRequestForRejectedIncomingFragment(
-                    IncomingFragmentPersistenceKey(
-                        address = hint.key.address,
-                        senderNode = hint.key.senderNode,
-                        imageId = hint.key.imageId,
-                        fragmentIndex = 0,
-                        fragmentCount = hint.fragmentCount,
-                        encodedSize = hint.encodedSize,
-                        imageCrc32 = hint.imageCrc32,
-                        contactKey = hint.contactKey,
-                        fragmentData = emptyList(),
-                    ),
-                    round = 1,
-                )
-                val payload = ImageTransferProtocol.encodeRecoveryRequest(request)
-                val data = Data.Builder().also {
-                    it.portnum = PortNum.PRIVATE_APP
-                    it.payload = payload.toByteString()
-                }.build()
-                val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
-                    ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
-                val packet = MeshPacket.Builder().also {
-                    it.from = nodeNum
-                    it.to = NodeAddress.NODENUM_BROADCAST
-                    it.channel = channel
-                    it.id = client.nextPacketId().raw
-                    it.want_ack = false
-                    it.hop_limit = hopLimit
-                    it.decoded = data
-                }.build()
-                var dispatchStarted = false
-                val paced = imageTransferPacketPacer.withPacedDispatch {
-                    val handle = radioInterfaceService.sendPaced(session, packet)
-                        ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
-                            value = null, admitted = false, dispatched = false,
-                        )
-                    if (!handle.awaitAdmission()) {
-                        return@withPacedDispatch ImageTransferPacedDispatch(
-                            value = handle, admitted = false, dispatched = false,
-                        )
-                    }
-                    dispatchStarted = true
-                    val dispatched = try {
-                        handle.awaitDispatch()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (exception: Exception) {
-                        Logger.w(exception) { "Rejected image recovery hint dispatch outcome is ambiguous" }
-                        true
-                    }
-                    ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
-                }
-                val dispatchedHandle = paced.value
-                if (paced.admitted && paced.dispatched && dispatchedHandle != null) {
-                    try {
-                        val receipt = dispatchedHandle.awaitQueueReceipt()
-                        if (isImageRecoveryRequestRetryable(receipt)) {
-                            Logger.w { "Radio rejected incoming image recovery hint for imageId=${hint.key.imageId}" }
+                var round = 1
+                var attemptsInRound = 0
+                var completed = false
+                while (round <= MAX_RECOVERY_ROUNDS && !completed &&
+                    radioInterfaceService.isSessionActive(session) &&
+                    pendingIncomingRecoveryHints.value[hint.key] == hint
+                ) {
+                    val client = radioInterfaceService.clientForSession(session) ?: break
+                    val nodeNum = localNodeNumForImageSessionIdentity(session, nodeManager.connectionIdentity.value) ?: break
+                    val request = recoveryRequestForRejectedIncomingFragment(
+                        IncomingFragmentPersistenceKey(
+                            address = hint.key.address,
+                            senderNode = hint.key.senderNode,
+                            imageId = hint.key.imageId,
+                            fragmentIndex = 0,
+                            fragmentCount = hint.fragmentCount,
+                            encodedSize = hint.encodedSize,
+                            imageCrc32 = hint.imageCrc32,
+                            contactKey = hint.contactKey,
+                            fragmentData = emptyList(),
+                        ),
+                        round = round,
+                    )
+                    val payload = ImageTransferProtocol.encodeRecoveryRequest(request)
+                    val data = Data.Builder().also {
+                        it.portnum = PortNum.PRIVATE_APP
+                        it.payload = payload.toByteString()
+                    }.build()
+                    val hopLimit = client.configBundle.value?.configs?.firstNotNullOfOrNull { it.lora }
+                        ?.hop_limit?.takeIf { it > 0 } ?: DEFAULT_HOP_LIMIT
+                    val packet = MeshPacket.Builder().also {
+                        it.from = nodeNum
+                        it.to = NodeAddress.NODENUM_BROADCAST
+                        it.channel = channel
+                        it.id = client.nextPacketId().raw
+                        it.want_ack = false
+                        it.hop_limit = hopLimit
+                        it.decoded = data
+                    }.build()
+                    var dispatchStarted = false
+                    val outcome = try {
+                        val paced = imageTransferPacketPacer.withPacedDispatch {
+                            val handle = radioInterfaceService.sendPaced(session, packet)
+                                ?: return@withPacedDispatch ImageTransferPacedDispatch<PacedMessageHandle>(
+                                    value = null, admitted = false, dispatched = false,
+                                )
+                            if (!handle.awaitAdmission()) {
+                                return@withPacedDispatch ImageTransferPacedDispatch(
+                                    value = handle, admitted = false, dispatched = false,
+                                )
+                            }
+                            dispatchStarted = true
+                            val dispatched = try {
+                                handle.awaitDispatch()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (exception: Exception) {
+                                Logger.w(exception) { "Rejected image recovery hint dispatch outcome is ambiguous" }
+                                true
+                            }
+                            ImageTransferPacedDispatch(value = handle, admitted = true, dispatched = dispatched)
+                        }
+                        val handle = paced.value
+                        if (!paced.admitted || !paced.dispatched || handle == null) {
+                            IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT
+                        } else {
+                            try {
+                                val receipt = handle.awaitQueueReceipt()
+                                if (isImageRecoveryRequestRetryable(receipt)) {
+                                    IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT
+                                } else {
+                                    IncomingRecoveryHintDispatchOutcome.ACCEPTED
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (exception: Exception) {
+                                Logger.w(exception) { "Incoming image recovery hint receipt unavailable" }
+                                IncomingRecoveryHintDispatchOutcome.AMBIGUOUS
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (exception: Exception) {
-                        Logger.w(exception) { "Incoming image recovery hint receipt unavailable" }
+                        Logger.w(exception) { "Unable to dispatch rejected incoming image recovery hint" }
+                        if (dispatchStarted) IncomingRecoveryHintDispatchOutcome.AMBIGUOUS
+                        else IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT
+                    }
+                    attemptsInRound++
+                    when (incomingRecoveryHintRetryDecision(round, attemptsInRound, outcome)) {
+                        IncomingRecoveryHintRetryDecision.RETRY_SAME_ROUND -> {
+                            delay(REJECTED_RECOVERY_RETRY_DELAY_MILLIS)
+                        }
+                        IncomingRecoveryHintRetryDecision.ADVANCE_ROUND -> {
+                            round++
+                            attemptsInRound = 0
+                            delay(AMBIGUOUS_RECOVERY_RETRY_DELAY_MILLIS)
+                        }
+                        IncomingRecoveryHintRetryDecision.STOP -> completed = true
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                Logger.w(exception) { "Unable to dispatch rejected incoming image recovery hint" }
+                Logger.w(exception) { "Rejected incoming image recovery sequence failed" }
             } finally {
                 removeIncomingRecoveryHintIfUnchanged(pendingIncomingRecoveryHints, hint)
                 scheduledIncomingRecoveries.update { it - scheduleKey }
@@ -990,6 +1023,8 @@ class ImageTransferPacketHandlerImpl(
         const val MIN_RECOVERY_JITTER_MILLIS = 5_000L
         const val MAX_RECOVERY_JITTER_MILLIS = 15_000L
         const val MAX_RECOVERY_ROUNDS = 3
+        const val REJECTED_RECOVERY_RETRY_DELAY_MILLIS = 5_000L
+        const val AMBIGUOUS_RECOVERY_RETRY_DELAY_MILLIS = 60_000L
         const val TRANSFER_RETENTION_MILLIS = 24L * 60 * 60 * 1_000
         const val TRANSFER_CLEANUP_INTERVAL_MILLIS = 60L * 60 * 1_000
     }
@@ -1025,6 +1060,41 @@ internal fun recoveryRequestForRejectedIncomingFragment(
     return request
 }
 
+
+internal enum class IncomingRecoveryHintDispatchOutcome {
+    ACCEPTED,
+    DEFINITELY_NOT_SENT,
+    AMBIGUOUS,
+}
+
+internal enum class IncomingRecoveryHintRetryDecision {
+    RETRY_SAME_ROUND,
+    ADVANCE_ROUND,
+    STOP,
+}
+
+/** Keeps explicit local rejections in-round; only ambiguous sends consume a new wire round. */
+internal fun incomingRecoveryHintRetryDecision(
+    round: Int,
+    attemptsInRound: Int,
+    outcome: IncomingRecoveryHintDispatchOutcome,
+    maxRounds: Int = 3,
+    maxAttemptsPerRound: Int = 3,
+): IncomingRecoveryHintRetryDecision {
+    require(maxRounds > 0)
+    require(maxAttemptsPerRound > 0)
+    require(round in 1..maxRounds)
+    require(attemptsInRound > 0)
+    return when (outcome) {
+        IncomingRecoveryHintDispatchOutcome.ACCEPTED -> IncomingRecoveryHintRetryDecision.STOP
+        IncomingRecoveryHintDispatchOutcome.DEFINITELY_NOT_SENT ->
+            if (attemptsInRound < maxAttemptsPerRound) IncomingRecoveryHintRetryDecision.RETRY_SAME_ROUND
+            else IncomingRecoveryHintRetryDecision.STOP
+        IncomingRecoveryHintDispatchOutcome.AMBIGUOUS ->
+            if (round < maxRounds) IncomingRecoveryHintRetryDecision.ADVANCE_ROUND
+            else IncomingRecoveryHintRetryDecision.STOP
+    }
+}
 
 /** Stable identity for one rejected transfer hint, independent of fragment index. */
 internal data class IncomingRecoveryHintKey(
