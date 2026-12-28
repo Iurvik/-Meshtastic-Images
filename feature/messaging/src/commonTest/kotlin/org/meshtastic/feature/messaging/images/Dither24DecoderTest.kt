@@ -75,21 +75,21 @@ class Dither24DecoderTest {
     fun keepsNestedVectorHolesAndDropsOrphanHoles() {
         val outer = listOf(
             Dither24Decoder.Point(8, 8),
-            Dither24Decoder.Point(48, 8),
-            Dither24Decoder.Point(48, 40),
-            Dither24Decoder.Point(8, 40),
+            Dither24Decoder.Point(24, 8),
+            Dither24Decoder.Point(16, 16),
+            Dither24Decoder.Point(8, 24),
         )
         val innerHole = listOf(
-            Dither24Decoder.Point(16, 16),
-            Dither24Decoder.Point(16, 24),
+            Dither24Decoder.Point(12, 12),
+            Dither24Decoder.Point(12, 16),
             Dither24Decoder.Point(24, 24),
-            Dither24Decoder.Point(24, 16),
+            Dither24Decoder.Point(16, 12),
         )
         val orphanHole = listOf(
-            Dither24Decoder.Point(52, 42),
-            Dither24Decoder.Point(52, 46),
-            Dither24Decoder.Point(58, 46),
-            Dither24Decoder.Point(58, 42),
+            Dither24Decoder.Point(28, 26),
+            Dither24Decoder.Point(28, 30),
+            Dither24Decoder.Point(32, 30),
+            Dither24Decoder.Point(32, 26),
         )
         val image = Dither24Decoder.VectorImage(
             gridWidth = 64,
