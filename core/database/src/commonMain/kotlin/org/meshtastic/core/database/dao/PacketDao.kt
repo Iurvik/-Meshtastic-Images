@@ -177,7 +177,7 @@ interface PacketDao {
     SELECT * FROM packet
     WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
         AND port_num = 1 AND contact_key = :contact
-    ORDER BY received_time DESC
+    ORDER BY received_time DESC, uuid DESC
     """,
     )
     fun getMessagesFrom(contact: String): Flow<List<PacketEntity>>
@@ -188,7 +188,7 @@ interface PacketDao {
     SELECT * FROM packet
     WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
         AND port_num = 1 AND contact_key = :contact
-    ORDER BY received_time DESC
+    ORDER BY received_time DESC, uuid DESC
     LIMIT :limit
     """,
     )
@@ -201,7 +201,7 @@ interface PacketDao {
     WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
         AND port_num = 1 AND contact_key = :contact
         AND (filtered = 0 OR :includeFiltered = 1)
-    ORDER BY received_time DESC
+    ORDER BY received_time DESC, uuid DESC
     """,
     )
     fun getMessagesFrom(contact: String, includeFiltered: Boolean): Flow<List<PacketEntity>>
@@ -212,7 +212,7 @@ interface PacketDao {
     SELECT * FROM packet
     WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
         AND port_num = 1 AND contact_key = :contact
-    ORDER BY received_time DESC
+    ORDER BY received_time DESC, uuid DESC
     """,
     )
     fun getMessagesFromPaged(contact: String): PagingSource<Int, PacketEntity>
@@ -711,7 +711,7 @@ interface PacketDao {
         WHERE (myNodeNum = 0 OR myNodeNum = (SELECT myNodeNum FROM my_node))
             AND port_num = 1 AND contact_key = :contact
             AND (filtered = 0 OR :includeFiltered = 1)
-        ORDER BY received_time DESC
+        ORDER BY received_time DESC, uuid DESC
         """,
     )
     fun getMessagesFromPaged(contact: String, includeFiltered: Boolean): PagingSource<Int, PacketEntity>

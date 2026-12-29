@@ -105,6 +105,49 @@ abstract class CommonPacketDaoTest {
     }
 
     @Test
+    fun testGetMessagesFromUsesUuidAsStableTimestampTieBreaker() = runTest {
+        createDb()
+        val contactKey = testContactKeys.first()
+        val timestamp = nowMillis + 1_000L
+
+        val firstUuid = packetDao.insertAndGetId(
+            Packet(
+                uuid = 0L,
+                myNodeNum = myNodeNum,
+                port_num = PortNum.TEXT_MESSAGE_APP.value,
+                contact_key = contactKey,
+                received_time = timestamp,
+                read = false,
+                data = DataPacket(
+                    to = NodeAddress.ID_BROADCAST,
+                    bytes = "First".encodeToByteArray().toByteString(),
+                    dataType = PortNum.TEXT_MESSAGE_APP.value,
+                ),
+            ),
+        )
+        val secondUuid = packetDao.insertAndGetId(
+            Packet(
+                uuid = 0L,
+                myNodeNum = myNodeNum,
+                port_num = PortNum.TEXT_MESSAGE_APP.value,
+                contact_key = contactKey,
+                received_time = timestamp,
+                read = false,
+                data = DataPacket(
+                    to = NodeAddress.ID_BROADCAST,
+                    bytes = "Second".encodeToByteArray().toByteString(),
+                    dataType = PortNum.TEXT_MESSAGE_APP.value,
+                ),
+            ),
+        )
+
+        val tiedMessages = packetDao.getMessagesFrom(contactKey).first()
+            .filter { it.packet.received_time == timestamp }
+
+        assertEquals(listOf(secondUuid, firstUuid), tiedMessages.map { it.packet.uuid })
+    }
+
+    @Test
     fun testGetMessageCount() = runTest {
         createDb()
         val contactKey = testContactKeys.first()
