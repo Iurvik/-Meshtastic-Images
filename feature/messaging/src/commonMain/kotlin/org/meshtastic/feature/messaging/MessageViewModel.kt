@@ -52,6 +52,7 @@ import org.meshtastic.core.common.util.currentLocaleCode
 import org.meshtastic.core.common.util.ioDispatcher
 import org.meshtastic.core.model.ContactSettings
 import org.meshtastic.core.model.ImageMessage
+import org.meshtastic.core.model.ImageMessageMetadata
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
@@ -397,6 +398,10 @@ class MessageViewModel(
         }
         return packetRepository.getMessagesFrom(contactKey, limit = limit, getNode = ::getNode)
     }
+
+    /** Lightweight image metadata for the unified chat timeline; pixel data is fetched on demand. */
+    fun getImageMetadataFlow(contactKey: String): Flow<List<ImageMessageMetadata>> =
+        imageRepository.observeImageMetadata(contactKey)
 
     fun getImagesFlow(contactKey: String): Flow<List<ImageMessage>> =
         imageRepository.observeImages(contactKey)
