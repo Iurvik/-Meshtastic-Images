@@ -48,8 +48,8 @@ internal fun buildChatTimeline(
 ): List<ChatTimelineItem> {
     val visibleImages =
         when {
-            appendEndReached -> images
-            messages.isEmpty() -> if (refreshSucceeded) emptyList() else emptyList()
+            refreshSucceeded && appendEndReached -> images
+            messages.isEmpty() -> emptyList()
             else -> {
                 val oldestLoadedMessageTime = messages.minOf { it.receivedTime }
                 images.filter { it.receivedTime >= oldestLoadedMessageTime }

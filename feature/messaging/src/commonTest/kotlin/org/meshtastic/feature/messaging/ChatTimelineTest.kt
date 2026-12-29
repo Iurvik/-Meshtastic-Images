@@ -102,26 +102,44 @@ class ChatTimelineTest {
 
     @Test
     fun doesNotTreatEmptyLoadingOrFailedRefreshAsEmptyHistory() {
-        listOf(false).forEach { refreshSucceeded ->
-            val timeline = buildChatTimeline(
-                messages = emptyList(),
-                images = listOf(image(1, 100)),
-                refreshSucceeded = refreshSucceeded,
-                appendEndReached = false,
-            )
-            assertEquals(emptyList(), timeline)
-        }
+        val timeline = buildChatTimeline(
+            messages = emptyList(),
+            images = listOf(image(1, 100)),
+            refreshSucceeded = false,
+            appendEndReached = false,
+        )
+        assertEquals(emptyList(), timeline)
     }
 
     @Test
-    fun showsImagesForConfirmedEmptyTextHistoryOnlyAfterAppendCompletes() {
+    fun failedRefreshDoesNotExposeImagesPastTheLoadedTextBoundary() {
         val timeline = buildChatTimeline(
+            messages = listOf(message(300), message(200)),
+            images = listOf(image(1, 250), image(2, 100)),
+            refreshSucceeded = false,
+            appendEndReached = true,
+        )
+        assertEquals(listOf(1L), timeline.filterIsInstance<ChatTimelineItem.Image>().map { it.metadata.id })
+    }
+
+    @Test
+    fun showsImagesForConfirmedEmptyTextHistoryOnlyAfterSuccessfulRefreshAndAppend() {
+        val images = listOf(image(1, 100), image(2, 200))
+
+        val incomplete = buildChatTimeline(
             messages = emptyList(),
-            images = listOf(image(1, 100), image(2, 200)),
+            images = images,
+            refreshSucceeded = true,
+            appendEndReached = false,
+        )
+        assertEquals(emptyList(), incomplete)
+
+        val complete = buildChatTimeline(
+            messages = emptyList(),
+            images = images,
             refreshSucceeded = true,
             appendEndReached = true,
         )
-
-        assertEquals(listOf(2L, 1L), timeline.filterIsInstance<ChatTimelineItem.Image>().map { it.metadata.id })
+        assertEquals(listOf(2L, 1L), complete.filterIsInstance<ChatTimelineItem.Image>().map { it.metadata.id })
     }
 }
