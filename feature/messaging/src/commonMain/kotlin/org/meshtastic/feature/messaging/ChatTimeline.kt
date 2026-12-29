@@ -25,7 +25,7 @@ import org.meshtastic.core.model.Message
 internal sealed interface ChatTimelineItem {
     val sortTime: Long
 
-    data class Text(val message: Message) : ChatTimelineItem {
+    data class Text(val pagingIndex: Int, val message: Message) : ChatTimelineItem {
         override val sortTime: Long get() = message.receivedTime
     }
 
@@ -41,7 +41,7 @@ internal sealed interface ChatTimelineItem {
  * images are shown only after a successful refresh and the append boundary confirms that no text rows remain.
  */
 internal fun buildChatTimeline(
-    messages: List<Message>,
+    messages: List<Pair<Int, Message>>,
     images: List<ImageMessageMetadata>,
     refreshSucceeded: Boolean,
     appendEndReached: Boolean,
@@ -51,13 +51,13 @@ internal fun buildChatTimeline(
             refreshSucceeded && appendEndReached -> images
             messages.isEmpty() -> emptyList()
             else -> {
-                val oldestLoadedMessageTime = messages.minOf { it.receivedTime }
+                val oldestLoadedMessageTime = messages.minOf { it.second.receivedTime }
                 images.filter { it.receivedTime >= oldestLoadedMessageTime }
             }
         }
 
     return buildList(messages.size + visibleImages.size) {
-        messages.forEach { add(ChatTimelineItem.Text(it)) }
+        messages.forEach { (pagingIndex, message) -> add(ChatTimelineItem.Text(pagingIndex, message)) }
         visibleImages.forEach { add(ChatTimelineItem.Image(it)) }
     }.sortedWith(
         compareByDescending<ChatTimelineItem> { it.sortTime }

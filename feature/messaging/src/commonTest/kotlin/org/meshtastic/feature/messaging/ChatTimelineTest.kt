@@ -59,7 +59,7 @@ class ChatTimelineTest {
     @Test
     fun sortsByReceiptTimeAndUsesStableTieBreakers() {
         val timeline = buildChatTimeline(
-            messages = listOf(message(100, 4), message(100, 2), message(200, 1)),
+            messages = listOf(0 to message(100, 4), 1 to message(100, 2), 2 to message(200, 1)),
             images = listOf(image(3, 100), image(8, 100), image(1, 150)),
             refreshSucceeded = true,
             appendEndReached = true,
@@ -76,10 +76,35 @@ class ChatTimelineTest {
         )
     }
 
+
+    @Test
+    fun preservesSparsePagingIndicesAfterTimelineSortingAndImageInsertion() {
+        val timeline = buildChatTimeline(
+            messages = listOf(
+                7 to message(100, 4),
+                2 to message(100, 2),
+                11 to message(200, 1),
+            ),
+            images = listOf(image(9, 150)),
+            refreshSucceeded = true,
+            appendEndReached = true,
+        )
+
+        assertEquals(
+            listOf("t:1@11", "i:9", "t:4@7", "t:2@2"),
+            timeline.map {
+                when (it) {
+                    is ChatTimelineItem.Image -> "i:${it.metadata.id}"
+                    is ChatTimelineItem.Text -> "t:${it.message.uuid}@${it.pagingIndex}"
+                }
+            },
+        )
+    }
+
     @Test
     fun hidesImagesOlderThanOldestLoadedTextUntilAppendCompletes() {
         val timeline = buildChatTimeline(
-            messages = listOf(message(300), message(200)),
+            messages = listOf(0 to message(300), 1 to message(200)),
             images = listOf(image(1, 301), image(2, 200), image(3, 199), image(4, 100)),
             refreshSucceeded = true,
             appendEndReached = false,
@@ -91,7 +116,7 @@ class ChatTimelineTest {
     @Test
     fun showsAllImagesWhenAppendBoundaryIsReached() {
         val timeline = buildChatTimeline(
-            messages = listOf(message(300)),
+            messages = listOf(0 to message(300)),
             images = listOf(image(1, 299), image(2, 100)),
             refreshSucceeded = true,
             appendEndReached = true,
@@ -114,7 +139,7 @@ class ChatTimelineTest {
     @Test
     fun failedRefreshDoesNotExposeImagesPastTheLoadedTextBoundary() {
         val timeline = buildChatTimeline(
-            messages = listOf(message(300), message(200)),
+            messages = listOf(0 to message(300), 1 to message(200)),
             images = listOf(image(1, 250), image(2, 100)),
             refreshSucceeded = false,
             appendEndReached = true,
