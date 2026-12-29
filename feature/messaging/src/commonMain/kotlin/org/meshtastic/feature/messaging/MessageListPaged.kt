@@ -16,12 +16,15 @@
  */
 package org.meshtastic.feature.messaging
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -43,9 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -54,6 +59,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
@@ -61,6 +67,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import org.meshtastic.core.common.util.isSameLocalDay
 import org.meshtastic.core.model.ContactKey
+import org.meshtastic.core.model.ImageMessage
 import org.meshtastic.core.model.ImageMessageMetadata
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.Node
@@ -73,6 +80,8 @@ import org.meshtastic.feature.messaging.component.MessageItem
 import org.meshtastic.feature.messaging.component.MessageStatusDialog
 import org.meshtastic.feature.messaging.component.ReactionDialog
 import org.meshtastic.feature.messaging.component.UnreadMessagesDivider
+import org.meshtastic.feature.messaging.images.ImageBitmapMemoryCache
+import org.meshtastic.feature.messaging.images.rgbaToImageBitmap
 import kotlin.math.abs
 
 private const val HEX_RADIX = 16
@@ -107,6 +116,7 @@ internal data class MessageListPagedState(
     val messages: LazyPagingItems<Message>,
     /** Metadata only; image bytes are fetched lazily by the visible image row. */
     val imageMetadata: List<ImageMessageMetadata> = emptyList(),
+    val loadImageById: suspend (Long) -> ImageMessage? = { null },
     val selectedIds: MutableState<Set<Long>>,
     val contactKey: String,
     val firstUnreadMessageUuid: Long? = null,
@@ -375,7 +385,7 @@ private fun MessageListPagedContent(
                     is ChatTimelineItem.Image -> {
                         Column(modifier = itemModifier) {
                             if (startsNewDay) DateSeparator(timestampMillis = itemTime)
-                            RenderTimelineImageMetadata(item.metadata)
+                            RenderTimelineImageMetadata(item.metadata, state.loadImageById)
                         }
                     }
                 }
@@ -573,21 +583,78 @@ private fun timelineItemDisplayTime(item: ChatTimelineItem): Long = when (item) 
 }
 
 @Composable
-private fun RenderTimelineImageMetadata(metadata: ImageMessageMetadata) {
+private fun RenderTimelineImageMetadata(
+    metadata: ImageMessageMetadata,
+    loadImageById: suspend (Long) -> ImageMessage?,
+) {
+    var bitmap by remember(metadata.id) { mutableStateOf<ImageBitmap?>(ImageBitmapMemoryCache.get(metadata.id)) }
+    var loadFailed by remember(metadata.id) { mutableStateOf(false) }
+
+    LaunchedEffect(metadata.id, loadImageById) {
+        if (bitmap == null) {
+            val image = try {
+                loadImageById(metadata.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (image == null) {
+                loadFailed = true
+            } else if (image.width > 0 && image.height > 0 &&
+                image.imageData.size == image.width * image.height * 4
+            ) {
+                val decoded = try {
+                    rgbaToImageBitmap(image.width, image.height, image.imageData)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (decoded != null) {
+                    ImageBitmapMemoryCache.put(metadata.id, decoded)
+                    bitmap = decoded
+                } else {
+                    loadFailed = true
+                }
+            } else {
+                loadFailed = true
+            }
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(8.dp)) {
+            when {
+                bitmap != null -> Image(
+                    bitmap = requireNotNull(bitmap),
+                    contentDescription = if (metadata.isOutgoing) "Sent image" else "Received image",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(
+                        metadata.width.toFloat() / metadata.height.toFloat(),
+                    ).heightIn(max = 480.dp),
+                )
+                loadFailed -> Text(
+                    text = "Image unavailable",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(12.dp),
+                )
+                else -> Box(
+                    modifier = Modifier.fillMaxWidth().aspectRatio(
+                        metadata.width.toFloat() / metadata.height.toFloat(),
+                    ).heightIn(max = 480.dp),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
+            }
             Text(
                 text = if (metadata.isOutgoing) "Sent image" else "Received image",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "${metadata.width} × ${metadata.height}",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
     }

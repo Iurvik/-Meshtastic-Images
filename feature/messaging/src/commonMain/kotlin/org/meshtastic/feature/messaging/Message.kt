@@ -104,6 +104,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.meshtastic.core.common.util.CommonUri
 import org.meshtastic.core.common.util.HomoglyphCharacterStringTransformer
 import org.meshtastic.core.model.ContactKey
+import org.meshtastic.core.model.ImageMessage
 import org.meshtastic.core.model.MENTION_TOKEN_REGEX
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
@@ -236,6 +237,7 @@ fun MessageScreen(
     val quickChatActions by viewModel.quickChatActions.collectAsStateWithLifecycle(initialValue = emptyList())
     val pagedMessages = viewModel.getMessagesFromPaged(contactKey).collectAsLazyPagingItems()
     val imageMetadata by viewModel.getImageMetadataFlow(contactKey).collectAsStateWithLifecycle(initialValue = emptyList())
+    val loadImageById: suspend (Long) -> ImageMessage? = remember(viewModel) { { id -> viewModel.getImageById(id) } }
     val contactSettings by viewModel.contactSettings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val homoglyphEncodingEnabled by viewModel.homoglyphEncodingEnabled.collectAsStateWithLifecycle(initialValue = false)
 
@@ -620,6 +622,7 @@ fun MessageScreen(
                     ourNode = ourNode,
                     messages = pagedMessages,
                     imageMetadata = imageMetadata,
+                    loadImageById = loadImageById,
                     selectedIds = selectedMessageIds,
                     contactKey = contactKey,
                     firstUnreadMessageUuid = firstUnreadMessageUuid,
