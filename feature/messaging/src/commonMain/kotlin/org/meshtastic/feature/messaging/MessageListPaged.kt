@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -51,8 +54,6 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
-import androidx.paging.compose.itemContentType
-import androidx.paging.compose.itemKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
@@ -185,16 +186,30 @@ internal fun MessageListPaged(
 
     val coroutineScope = rememberCoroutineScope()
 
+    // Build from the loaded snapshot only: indexing LazyPagingItems here would trigger page prefetch for every row.
+    val snapshot = state.messages.itemSnapshotList
+    val refreshState = state.messages.loadState.refresh
+    val appendState = state.messages.loadState.append
+    val timeline = remember(snapshot, state.imageMetadata, refreshState, appendState) {
+        buildChatTimeline(
+            messages = snapshot.indices.mapNotNull { index -> snapshot[index]?.let { index to it } },
+            images = state.imageMetadata,
+            refreshSucceeded = refreshState is LoadState.NotLoading,
+            appendEndReached = appendState.endOfPaginationReached,
+        )
+    }
+
     // Disable auto-scroll when any dialog is open to prevent list jumping
     val hasDialogOpen = showStatusDialog != null || showReactionDialog != null
 
-    // Track unread count based on scroll position
-    UpdateUnreadCountPaged(listState = listState, messages = state.messages, onUnreadChange = handlers.onUnreadChanged)
+    // Unread tracking uses timeline indices; image rows occupy visual positions but are never marked as read.
+    UpdateUnreadCountPaged(listState = listState, timeline = timeline, onUnreadChange = handlers.onUnreadChanged)
 
-    // Auto-scroll to bottom when new messages arrive
+    // Auto-scroll to bottom when new text or image rows arrive.
     AutoScrollToBottomPaged(
         listState = listState,
-        messages = state.messages,
+        messageCount = state.messages.itemCount,
+        timelineSize = timeline.size,
         hasUnreadMessages = state.hasUnreadMessages,
         hasDialogOpen = hasDialogOpen,
     )
@@ -202,6 +217,7 @@ internal fun MessageListPaged(
     MessageListPagedContent(
         listState = listState,
         state = state,
+        timeline = timeline,
         nodeMap = nodeMap,
         handlers = handlers,
         inSelectionMode = inSelectionMode,
@@ -220,6 +236,7 @@ internal fun MessageListPaged(
 private fun MessageListPagedContent(
     listState: LazyListState,
     state: MessageListPagedState,
+    timeline: List<ChatTimelineItem>,
     nodeMap: Map<Int, Node>,
     handlers: MessageListHandlers,
     inSelectionMode: Boolean,
@@ -231,15 +248,14 @@ private fun MessageListPagedContent(
     modifier: Modifier = Modifier,
     quickEmojis: List<String>,
 ) {
-    // Calculate unread divider position using snapshot to avoid side-effects and improve performance
-    // Optimized: Use full snapshot index to correctly match LazyColumn index range
-    val unreadDividerIndex by
-        remember(state.messages.itemCount, state.firstUnreadMessageUuid) {
-            derivedStateOf {
-                val uuid = state.firstUnreadMessageUuid ?: return@derivedStateOf null
-                state.messages.itemSnapshotList.indexOfFirst { it?.uuid == uuid }.takeIf { it != -1 }
-            }
+    // The divider is anchored to the text row's position in the merged visual timeline.
+    val unreadDividerIndex by remember(timeline, state.firstUnreadMessageUuid) {
+        derivedStateOf {
+            val uuid = state.firstUnreadMessageUuid ?: return@derivedStateOf null
+            timeline.indexOfFirst { it is ChatTimelineItem.Text && it.message.uuid == uuid }
+                .takeIf { it != -1 }
         }
+    }
 
     // Disable animations during scroll to prevent jank/stutter
     val enableAnimations by remember { derivedStateOf { !listState.isScrollInProgress } }
@@ -271,42 +287,72 @@ private fun MessageListPagedContent(
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             items(
-                count = state.messages.itemCount,
-                key = state.messages.itemKey { it.uuid },
-                contentType = state.messages.itemContentType { "message" },
+                count = timeline.size,
+                key = { index ->
+                    when (val item = timeline[index]) {
+                        is ChatTimelineItem.Text -> "message:${item.message.uuid}"
+                        is ChatTimelineItem.Image -> "image:${item.metadata.id}"
+                    }
+                },
+                contentType = { index ->
+                    when (timeline[index]) {
+                        is ChatTimelineItem.Text -> "message"
+                        is ChatTimelineItem.Image -> "image"
+                    }
+                },
             ) { index ->
-                val message = state.messages[index]
-                val visuallyPrevMessage = if (index < state.messages.itemCount - 1) state.messages[index + 1] else null
-                val visuallyNextMessage = if (index > 0) state.messages[index - 1] else null
+                val item = timeline[index]
+                val previousItem = timeline.getOrNull(index + 1)
+                val nextItem = timeline.getOrNull(index - 1)
+                val itemModifier = if (enableAnimations) Modifier.animateItem() else Modifier
+                val itemTime = timelineItemDisplayTime(item)
+                val previousTime = previousItem?.let(::timelineItemDisplayTime)
+                val startsNewDay = if (previousTime != null) {
+                    !isSameLocalDay(previousTime, itemTime)
+                } else {
+                    state.messages.loadState.append.endOfPaginationReached
+                }
 
-                val hasSamePrev =
-                    message != null && visuallyPrevMessage != null && isSameGroup(visuallyPrevMessage, message)
+                when (item) {
+                    is ChatTimelineItem.Text -> {
+                        // Access Paging only for the row being composed, preserving its normal prefetch behavior.
+                        val message = state.messages[item.pagingIndex] ?: item.message
+                        val previousMessage = (previousItem as? ChatTimelineItem.Text)?.message
+                        val nextMessage = (nextItem as? ChatTimelineItem.Text)?.message
+                        val hasSamePrev = previousMessage != null && isSameGroup(previousMessage, message)
+                        val hasSameNext = nextMessage != null && isSameGroup(message, nextMessage)
+                        val isFirstUnread = state.hasUnreadMessages && unreadDividerIndex == index
 
-                val hasSameNext =
-                    message != null && visuallyNextMessage != null && isSameGroup(message, visuallyNextMessage)
-
-                if (message != null) {
-                    val isFirstUnread = state.hasUnreadMessages && unreadDividerIndex == index
-                    val itemModifier = if (enableAnimations) Modifier.animateItem() else Modifier
-                    // The separator belongs above the first message of each local day. At the top of the loaded
-                    // range there is no older message to compare against, so only label it once paging has
-                    // confirmed there is nothing older — otherwise the label would move as pages arrive.
-                    val startsNewDay =
-                        if (visuallyPrevMessage != null) {
-                            !isSameLocalDay(visuallyPrevMessage.displayTime, message.displayTime)
+                        if (isFirstUnread || startsNewDay) {
+                            Column(modifier = itemModifier) {
+                                if (startsNewDay) DateSeparator(timestampMillis = message.displayTime)
+                                if (isFirstUnread) UnreadMessagesDivider()
+                                RenderPagedChatMessageRow(
+                                    message = message,
+                                    state = state,
+                                    timeline = timeline,
+                                    nodeMap = nodeMap,
+                                    handlers = handlers,
+                                    inSelectionMode = inSelectionMode,
+                                    coroutineScope = coroutineScope,
+                                    haptics = haptics,
+                                    isDirectMessageConversation = isDirectMessageConversation,
+                                    listState = listState,
+                                    onShowStatusDialog = onShowStatusDialog,
+                                    onShowReactions = onShowReactions,
+                                    showUserName = !hasSamePrev,
+                                    hasSamePrev = hasSamePrev,
+                                    hasSameNext = hasSameNext,
+                                    quickEmojis = quickEmojis,
+                                    openReactionBarFor = openReactionBarFor,
+                                    onOpenReactionBarChange = { openReactionBarFor = it },
+                                )
+                            }
                         } else {
-                            state.messages.loadState.append.endOfPaginationReached
-                        }
-
-                    if (isFirstUnread || startsNewDay) {
-                        // Wrap in Column to prevent overlapping of divider and message item
-                        // Apply animation to the container Column once
-                        Column(modifier = itemModifier) {
-                            if (startsNewDay) DateSeparator(timestampMillis = message.displayTime)
-                            if (isFirstUnread) UnreadMessagesDivider()
                             RenderPagedChatMessageRow(
                                 message = message,
                                 state = state,
+                                timeline = timeline,
                                 nodeMap = nodeMap,
                                 handlers = handlers,
                                 inSelectionMode = inSelectionMode,
@@ -316,6 +362,7 @@ private fun MessageListPagedContent(
                                 listState = listState,
                                 onShowStatusDialog = onShowStatusDialog,
                                 onShowReactions = onShowReactions,
+                                modifier = itemModifier,
                                 showUserName = !hasSamePrev,
                                 hasSamePrev = hasSamePrev,
                                 hasSameNext = hasSameNext,
@@ -324,27 +371,12 @@ private fun MessageListPagedContent(
                                 onOpenReactionBarChange = { openReactionBarFor = it },
                             )
                         }
-                    } else {
-                        RenderPagedChatMessageRow(
-                            message = message,
-                            state = state,
-                            nodeMap = nodeMap,
-                            handlers = handlers,
-                            inSelectionMode = inSelectionMode,
-                            coroutineScope = coroutineScope,
-                            haptics = haptics,
-                            isDirectMessageConversation = isDirectMessageConversation,
-                            listState = listState,
-                            onShowStatusDialog = onShowStatusDialog,
-                            onShowReactions = onShowReactions,
-                            modifier = itemModifier,
-                            showUserName = !hasSamePrev,
-                            hasSamePrev = hasSamePrev,
-                            hasSameNext = hasSameNext,
-                            quickEmojis = quickEmojis,
-                            openReactionBarFor = openReactionBarFor,
-                            onOpenReactionBarChange = { openReactionBarFor = it },
-                        )
+                    }
+                    is ChatTimelineItem.Image -> {
+                        Column(modifier = itemModifier) {
+                            if (startsNewDay) DateSeparator(timestampMillis = itemTime)
+                            RenderTimelineImageMetadata(item.metadata)
+                        }
                     }
                 }
             }
@@ -374,6 +406,7 @@ private fun MessageListPagedContent(
 private fun RenderPagedChatMessageRow(
     message: Message,
     state: MessageListPagedState,
+    timeline: List<ChatTimelineItem>,
     nodeMap: Map<Int, Node>,
     handlers: MessageListHandlers,
     inSelectionMode: Boolean,
@@ -450,10 +483,10 @@ private fun RenderPagedChatMessageRow(
         onShowReactions = { onShowReactions(message.emojis) },
         onNavigateToOriginalMessage = {
             coroutineScope.launch {
-                // Note: With pagination, we can't guarantee the original message is loaded
-                // Optimized: Use snapshot to find index to avoid side-effects during search
-                val targetIndex =
-                    state.messages.itemSnapshotList.indexOfFirst { it?.packetId == message.replyId }.takeIf { it != -1 }
+                // Reply targets are visual positions now; map only loaded text rows into the merged timeline.
+                val targetIndex = timeline.indexOfFirst { item ->
+                    item is ChatTimelineItem.Text && item.message.packetId == message.replyId
+                }.takeIf { it != -1 }
 
                 if (targetIndex != null) {
                     listState.animateScrollToItem(index = targetIndex)
@@ -478,7 +511,8 @@ private fun RenderPagedChatMessageRow(
 @Composable
 private fun AutoScrollToBottomPaged(
     listState: LazyListState,
-    messages: LazyPagingItems<Message>,
+    messageCount: Int,
+    timelineSize: Int,
     hasUnreadMessages: Boolean,
     hasDialogOpen: Boolean = false,
     itemThreshold: Int = 3,
@@ -512,10 +546,10 @@ private fun AutoScrollToBottomPaged(
     // Consolidated scroll logic to prevent race conditions
     // Fixes issue where multiple scroll operations could trigger simultaneously
     // by unifying all scroll triggers into a single LaunchedEffect
-    LaunchedEffect(messages.itemCount) {
+    LaunchedEffect(messageCount, timelineSize) {
         // Use cached position (captured when scroll was idle) to decide if we should auto-scroll
-        // This prevents race conditions where new message renders before we check position
-        if (cachedAtBottom && messages.itemCount > 0) {
+        // This prevents race conditions where new rows render before we check position
+        if (cachedAtBottom && timelineSize > 0) {
             scrollToItem(0)
             // Update cache immediately after scrolling
             cachedAtBottom = true
@@ -523,22 +557,39 @@ private fun AutoScrollToBottomPaged(
     }
 }
 
-private fun findFirstVisibleUnreadMessage(messages: LazyPagingItems<Message>, visibleIndex: Int): Message? {
-    val snapshot = messages.itemSnapshotList
-    if (visibleIndex >= snapshot.size) return null
-    val firstVisibleUnreadIndex =
-        (visibleIndex until snapshot.size).firstOrNull { i ->
-            val msg = snapshot[i]
-            msg != null && !msg.read && !msg.fromLocal
-        }
-    return firstVisibleUnreadIndex?.let { snapshot[it] }
+private fun findFirstVisibleUnreadMessage(timeline: List<ChatTimelineItem>, visibleIndex: Int): Message? =
+    (visibleIndex.coerceAtLeast(0) until timeline.size).firstNotNullOfOrNull { index ->
+        (timeline[index] as? ChatTimelineItem.Text)?.message?.takeIf { !it.read && !it.fromLocal }
+    }
+
+private fun findLastUnreadMessageIndex(timeline: List<ChatTimelineItem>): Int? =
+    timeline.indexOfLast { item ->
+        item is ChatTimelineItem.Text && !item.message.read && !item.message.fromLocal
+    }.takeIf { it >= 0 }
+
+private fun timelineItemDisplayTime(item: ChatTimelineItem): Long = when (item) {
+    is ChatTimelineItem.Text -> item.message.displayTime
+    is ChatTimelineItem.Image -> item.metadata.receivedTime
 }
 
-private fun findLastUnreadMessageIndex(messages: LazyPagingItems<Message>): Int? {
-    val snapshot = messages.itemSnapshotList
-    return (0 until snapshot.size).lastOrNull { i ->
-        val msg = snapshot[i]
-        msg != null && !msg.read && !msg.fromLocal
+@Composable
+private fun RenderTimelineImageMetadata(metadata: ImageMessageMetadata) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = if (metadata.isOutgoing) "Sent image" else "Received image",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = "${metadata.width} × ${metadata.height}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -546,7 +597,7 @@ private fun findLastUnreadMessageIndex(messages: LazyPagingItems<Message>): Int?
 @Composable
 private fun UpdateUnreadCountPaged(
     listState: LazyListState,
-    messages: LazyPagingItems<Message>,
+    timeline: List<ChatTimelineItem>,
     onUnreadChange: (Long, Long) -> Unit,
 ) {
     val currentOnUnreadChange by rememberUpdatedState(onUnreadChange)
@@ -558,11 +609,12 @@ private fun UpdateUnreadCountPaged(
         onPauseOrDispose { isResumed = false }
     }
 
-    // Track remote message count to restart effect when remote messages change
-    // This fixes race condition when sending/receiving messages during debounce period
-    // Optimized: Use itemSnapshotList instead of iterating through indices
-    val remoteMessageCount by
-        remember(messages.itemCount) { derivedStateOf { messages.itemSnapshotList.items.count { !it.fromLocal } } }
+    // Restart when the merged timeline's remote text rows change; image rows do not count as unread messages.
+    val remoteMessageCount by remember(timeline) {
+        derivedStateOf {
+            timeline.count { item -> item is ChatTimelineItem.Text && !item.message.fromLocal }
+        }
+    }
 
     // Mark messages as read after debounce period
     // Handles both scrolling cases and when all unread messages are visible without scrolling
@@ -581,12 +633,12 @@ private fun UpdateUnreadCountPaged(
             .collectLatest { index ->
                 // Only mark messages as read if we have a valid index (screen is visible and not scrolling)
                 if (index != null) {
-                    val lastUnreadIndex = findLastUnreadMessageIndex(messages)
+                    val lastUnreadIndex = findLastUnreadMessageIndex(timeline)
                     // If we're at/past the oldest unread, mark the first visible unread message
                     // Since newer messages have HIGHER timestamps, marking a newer message's timestamp
                     // will batch-mark all older messages via SQL: WHERE received_time <= timestamp
                     if (lastUnreadIndex != null && index <= lastUnreadIndex) {
-                        val firstVisibleUnread = findFirstVisibleUnreadMessage(messages, index)
+                        val firstVisibleUnread = findFirstVisibleUnreadMessage(timeline, index)
                         firstVisibleUnread?.let { currentOnUnreadChange(it.uuid, it.receivedTime) }
                     }
                 }
