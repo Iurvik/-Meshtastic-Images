@@ -3,8 +3,8 @@
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License
- * as published by the Free Software Foundation, either version 3 of the License,
- * or (at your option) any later version.
+ * as published by the Free Software Foundation, either version 3
+ * of the License, or (at your option) any later version.
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -27,6 +27,7 @@ import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.entity.ImageMessageEntity
 import org.meshtastic.core.di.CoroutineDispatchers
 import org.meshtastic.core.model.ImageMessage
+import org.meshtastic.core.model.ImageMessageMetadata
 import org.meshtastic.core.repository.ImageRepository
 
 @SingleIn(AppScope::class)
@@ -35,6 +36,11 @@ class ImageRepositoryImpl(
     private val dbManager: DatabaseProvider,
     private val dispatchers: CoroutineDispatchers,
 ) : ImageRepository {
+
+    override fun observeImageMetadata(contactKey: String): Flow<List<ImageMessageMetadata>> =
+        dbManager.observeCurrentDb("ImageRepository.observeImageMetadata") { db ->
+            db.imageMessageDao().observeImageMetadata(contactKey)
+        }
 
     override fun observeImages(contactKey: String): Flow<List<ImageMessage>> =
         dbManager
@@ -55,6 +61,11 @@ class ImageRepositoryImpl(
     override suspend fun getImage(imageId: Int, fromNum: Int): ImageMessage? =
         dbManager
             .withReadDb { it.imageMessageDao().getImage(imageId, fromNum) }
+            ?.toModel()
+
+    override suspend fun getImageById(id: Long): ImageMessage? =
+        dbManager
+            .withReadDb { it.imageMessageDao().getImageById(id) }
             ?.toModel()
 
     override suspend fun delete(id: Long) {
