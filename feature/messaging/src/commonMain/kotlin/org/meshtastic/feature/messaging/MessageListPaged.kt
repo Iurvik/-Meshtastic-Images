@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import org.meshtastic.core.common.util.isSameLocalDay
 import org.meshtastic.core.model.ContactKey
+import org.meshtastic.core.model.ImageMessageMetadata
 import org.meshtastic.core.model.Message
 import org.meshtastic.core.model.Node
 import org.meshtastic.core.model.NodeAddress
@@ -103,6 +104,8 @@ internal data class MessageListPagedState(
     val nodes: List<Node>,
     val ourNode: Node?,
     val messages: LazyPagingItems<Message>,
+    /** Metadata only; image bytes are fetched lazily by the visible image row. */
+    val imageMetadata: List<ImageMessageMetadata> = emptyList(),
     val selectedIds: MutableState<Set<Long>>,
     val contactKey: String,
     val firstUnreadMessageUuid: Long? = null,
