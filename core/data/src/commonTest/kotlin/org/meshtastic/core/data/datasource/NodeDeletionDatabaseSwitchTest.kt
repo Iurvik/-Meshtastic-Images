@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -146,6 +147,24 @@ class NodeDeletionDatabaseSwitchTest {
 
         override fun <T> observeCurrentDb(name: String?, query: (MeshtasticDatabase) -> Flow<T>): Flow<T> =
             currentDb.flatMapLatest(query)
+
+        private fun sourceId(database: MeshtasticDatabase): Long = if (database === dbA) 1L else 2L
+
+        override fun <T> observeCurrentDbWithIdentity(
+            name: String?,
+            query: (MeshtasticDatabase, Long) -> Flow<T>,
+        ): Flow<Pair<Long, T>> = currentDb.flatMapLatest { database ->
+            val identity = sourceId(database)
+            query(database, identity).map { identity to it }
+        }
+
+        override suspend fun <T> withReadDbIfCurrent(
+            sourceId: Long,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? {
+            val database = currentDb.value
+            return if (sourceId(database) == sourceId) block(database) else null
+        }
 
         override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(currentDb.value)
 

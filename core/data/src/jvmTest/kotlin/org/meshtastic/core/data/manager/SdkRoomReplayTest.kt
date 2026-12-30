@@ -32,6 +32,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -367,6 +368,18 @@ class SdkRoomReplayTest {
 
         override fun <T> observeCurrentDb(name: String?, query: (MeshtasticDatabase) -> Flow<T>): Flow<T> =
             currentDb.flatMapLatest(query)
+
+        override fun <T> observeCurrentDbWithIdentity(
+            name: String?,
+            query: (MeshtasticDatabase, Long) -> Flow<T>,
+        ): Flow<Pair<Long, T>> = currentDb.flatMapLatest { database ->
+            query(database, 1L).map { 1L to it }
+        }
+
+        override suspend fun <T> withReadDbIfCurrent(
+            sourceId: Long,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? = if (sourceId == 1L) block(currentDb.value) else null
 
         override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(currentDb.value)
 

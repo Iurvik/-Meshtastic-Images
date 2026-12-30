@@ -117,6 +117,18 @@ class PoisonedPoolNodeFlowRecoveryTest {
                 }
             }
 
+        override fun <T> observeCurrentDbWithIdentity(
+            name: String?,
+            query: (MeshtasticDatabase, Long) -> Flow<T>,
+        ): Flow<Pair<Long, T>> = currentDb.flatMapLatest { database ->
+            query(database, 1L).map { 1L to it }
+        }
+
+        override suspend fun <T> withReadDbIfCurrent(
+            sourceId: Long,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? = if (sourceId == 1L) block(currentDb.value) else null
+
         override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(currentDb.value)
 
         override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? = block(currentDb.value)
