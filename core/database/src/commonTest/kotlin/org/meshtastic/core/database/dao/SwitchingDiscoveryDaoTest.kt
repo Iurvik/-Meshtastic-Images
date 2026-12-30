@@ -210,6 +210,25 @@ class SwitchingDiscoveryDaoTest {
         override fun <T> observeCurrentDb(name: String?, query: (MeshtasticDatabase) -> Flow<T>): Flow<T> =
             currentDb.flatMapLatest(query)
 
+        private fun sourceId(db: MeshtasticDatabase): Long = if (db === dbA) 1L else 2L
+
+        override fun <T> observeCurrentDbWithIdentity(
+            name: String?,
+            query: (MeshtasticDatabase, Long) -> Flow<T>,
+        ): Flow<Pair<Long, T>> =
+            currentDb.flatMapLatest { db ->
+                val id = sourceId(db)
+                query(db, id).map { id to it }
+            }
+
+        override suspend fun <T> withReadDbIfCurrent(
+            sourceId: Long,
+            block: suspend (MeshtasticDatabase) -> T,
+        ): T? {
+            val db = _currentDb.value
+            return if (sourceId(db) == sourceId) block(db) else null
+        }
+
         override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(_currentDb.value)
 
         override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? =
