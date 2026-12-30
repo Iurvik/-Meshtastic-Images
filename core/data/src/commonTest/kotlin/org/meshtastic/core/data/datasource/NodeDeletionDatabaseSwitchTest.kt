@@ -137,7 +137,7 @@ class NodeDeletionDatabaseSwitchTest {
     }
 
     /** Switches A -> B after the first armed callback, reproducing a device change between two logical writes. */
-    private class SwitchAfterFirstWriteProvider(dbA: MeshtasticDatabase, private val dbB: MeshtasticDatabase) :
+    private class SwitchAfterFirstWriteProvider(private val dbA: MeshtasticDatabase, private val dbB: MeshtasticDatabase) :
         DatabaseProvider {
         private val mutableCurrentDb = MutableStateFlow(dbA)
         override val currentDb: StateFlow<MeshtasticDatabase> = mutableCurrentDb
