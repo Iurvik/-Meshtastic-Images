@@ -92,6 +92,9 @@ private const val HEX_RADIX = 16
  */
 internal const val GROUPING_WINDOW_MILLIS = 10 * 60 * 1000L
 
+/** Stable LazyColumn identity for an image row across database switches. */
+internal fun imageTimelineItemKey(sourceId: Long, imageId: Long): String = "image:$sourceId:$imageId"
+
 // Gap measured on displayTime (mesh time), not receivedTime: a backlog sync after being offline delivers hours of
 // conversation with near-identical receipt times, which would otherwise collapse into one block under a single header.
 internal fun isSameGroup(older: Message, newer: Message): Boolean = older.fromLocal == newer.fromLocal &&
@@ -301,7 +304,7 @@ private fun MessageListPagedContent(
                 key = { index ->
                     when (val item = timeline[index]) {
                         is ChatTimelineItem.Text -> "message:${item.message.uuid}"
-                        is ChatTimelineItem.Image -> "image:${item.metadata.id}"
+                        is ChatTimelineItem.Image -> imageTimelineItemKey(item.metadata.sourceId, item.metadata.id)
                     }
                 },
                 contentType = { index ->
