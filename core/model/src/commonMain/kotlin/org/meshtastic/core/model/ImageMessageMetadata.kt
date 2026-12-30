@@ -13,4 +13,6 @@ data class ImageMessageMetadata(
     val isOutgoing: Boolean,
     val width: Int,
     val height: Int,
+    /** Identity of the source database; local Room IDs are unique only within this source. */
+    val sourceId: Long = 0L,
 )

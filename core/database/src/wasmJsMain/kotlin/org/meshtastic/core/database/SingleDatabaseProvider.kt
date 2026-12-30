@@ -22,6 +22,7 @@ import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * wasmJs [DatabaseProvider]: one persistent, OPFS-backed database for every device, with no per-device switching,
@@ -41,6 +42,12 @@ class SingleDatabaseProvider : DatabaseProvider {
     override fun <T> observeCurrentDb(name: String?, query: (MeshtasticDatabase) -> Flow<T>): Flow<T> = query(database)
 
     override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(database)
+
+    override fun <T> observeCurrentDbWithIdentity(name: String?, query: (MeshtasticDatabase, Long) -> Flow<T>): Flow<Pair<Long, T>> =
+        query(database, 1L).map { 1L to it }
+
+    override suspend fun <T> withReadDbIfCurrent(sourceId: Long, block: suspend (MeshtasticDatabase) -> T): T? =
+        if (sourceId == 1L) block(database) else null
 
     override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? = block(database)
 }

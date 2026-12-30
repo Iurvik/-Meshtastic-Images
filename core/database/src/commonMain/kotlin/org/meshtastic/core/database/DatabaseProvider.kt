@@ -50,6 +50,12 @@ interface DatabaseProvider {
      */
     suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T
 
+    /** Observe values tagged with the identity of the database instance that produced them. */
+    fun <T> observeCurrentDbWithIdentity(name: String? = null, query: (MeshtasticDatabase, Long) -> Flow<T>): Flow<Pair<Long, T>>
+
+    /** Read only if [sourceId] still identifies the active database; admission and identity check are atomic. */
+    suspend fun <T> withReadDbIfCurrent(sourceId: Long, block: suspend (MeshtasticDatabase) -> T): T?
+
     /** Execute [block] against the current database, returning `null` if no database is available. */
     suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T?
 

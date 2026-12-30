@@ -116,7 +116,7 @@ internal data class MessageListPagedState(
     val messages: LazyPagingItems<Message>,
     /** Metadata only; image bytes are fetched lazily by the visible image row. */
     val imageMetadata: List<ImageMessageMetadata> = emptyList(),
-    val loadImageById: suspend (Long) -> ImageMessage? = { null },
+    val loadImageById: suspend (Long, Long) -> ImageMessage? = { _, _ -> null },
     val selectedIds: MutableState<Set<Long>>,
     val contactKey: String,
     val firstUnreadMessageUuid: Long? = null,
@@ -585,15 +585,17 @@ private fun timelineItemDisplayTime(item: ChatTimelineItem): Long = when (item) 
 @Composable
 private fun RenderTimelineImageMetadata(
     metadata: ImageMessageMetadata,
-    loadImageById: suspend (Long) -> ImageMessage?,
+    loadImageById: suspend (Long, Long) -> ImageMessage?,
 ) {
-    var bitmap by remember(metadata.id) { mutableStateOf<ImageBitmap?>(ImageBitmapMemoryCache.get(metadata.id)) }
-    var loadFailed by remember(metadata.id) { mutableStateOf(false) }
+    var bitmap by remember(metadata.sourceId, metadata.id) {
+        mutableStateOf<ImageBitmap?>(ImageBitmapMemoryCache.get(metadata.sourceId, metadata.id))
+    }
+    var loadFailed by remember(metadata.sourceId, metadata.id) { mutableStateOf(false) }
 
-    LaunchedEffect(metadata.id, loadImageById) {
+    LaunchedEffect(metadata.sourceId, metadata.id, loadImageById) {
         if (bitmap == null) {
             val image = try {
-                loadImageById(metadata.id)
+                loadImageById(metadata.sourceId, metadata.id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -612,7 +614,7 @@ private fun RenderTimelineImageMetadata(
                     null
                 }
                 if (decoded != null) {
-                    ImageBitmapMemoryCache.put(metadata.id, decoded)
+                    ImageBitmapMemoryCache.put(metadata.sourceId, metadata.id, decoded)
                     bitmap = decoded
                 } else {
                     loadFailed = true

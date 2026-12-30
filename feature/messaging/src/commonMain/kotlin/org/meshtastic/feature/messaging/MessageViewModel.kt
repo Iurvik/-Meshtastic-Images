@@ -404,7 +404,7 @@ class MessageViewModel(
         imageRepository.observeImageMetadata(contactKey)
 
     /** Loads the pixel payload for one visible timeline image. */
-    suspend fun getImageById(id: Long): ImageMessage? = imageRepository.getImageById(id)
+    suspend fun getImageById(sourceId: Long, id: Long): ImageMessage? = imageRepository.getImageById(sourceId, id)
 
     fun getImagesFlow(contactKey: String): Flow<List<ImageMessage>> =
         imageRepository.observeImages(contactKey)

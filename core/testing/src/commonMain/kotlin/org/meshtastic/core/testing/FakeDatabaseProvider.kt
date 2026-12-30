@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.emitAll
 import org.meshtastic.core.database.DatabaseProvider
 import org.meshtastic.core.database.MeshtasticDatabase
 import org.meshtastic.core.database.getInMemoryDatabaseBuilder
@@ -31,6 +34,9 @@ import kotlin.concurrent.Volatile
 class FakeDatabaseProvider : DatabaseProvider {
     @Volatile private var db: MeshtasticDatabase = getInMemoryDatabaseBuilder().build()
     private val _currentDb = MutableStateFlow(db)
+    private val identities = mutableMapOf<MeshtasticDatabase, Long>()
+    private var nextIdentity = 0L
+    private fun identity(database: MeshtasticDatabase): Long = identities.getOrPut(database) { ++nextIdentity }
     override val currentDb: StateFlow<MeshtasticDatabase> = _currentDb
 
     /** Optional barrier/fault hook used to prove overlapping repository writes before they enter Room. */
@@ -40,6 +46,14 @@ class FakeDatabaseProvider : DatabaseProvider {
         currentDb.flatMapLatest(query)
 
     override suspend fun <T> withReadDb(block: suspend (MeshtasticDatabase) -> T): T = block(db)
+
+    override fun <T> observeCurrentDbWithIdentity(name: String?, query: (MeshtasticDatabase, Long) -> Flow<T>): Flow<Pair<Long, T>> =
+        currentDb.flatMapLatest { database -> flow { val id = identity(database); emitAll(query(database, id).map { id to it }) } }
+
+    override suspend fun <T> withReadDbIfCurrent(sourceId: Long, block: suspend (MeshtasticDatabase) -> T): T? {
+        val current = db
+        return if (current === _currentDb.value && identity(current) == sourceId) block(current) else null
+    }
 
     override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? {
         beforeWithDb()

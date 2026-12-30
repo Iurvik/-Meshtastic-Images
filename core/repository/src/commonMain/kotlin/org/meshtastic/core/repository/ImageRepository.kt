@@ -36,7 +36,7 @@ interface ImageRepository {
     suspend fun getImage(imageId: Int, fromNum: Int): ImageMessage?
 
     /** Loads pixel data for one image row. */
-    suspend fun getImageById(id: Long): ImageMessage?
+    suspend fun getImageById(sourceId: Long, id: Long): ImageMessage?
 
     suspend fun delete(id: Long)
 

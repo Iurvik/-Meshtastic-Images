@@ -177,6 +177,9 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
     private val writerTrackerMutex = Mutex()
     private val activeWriters = mutableMapOf<MeshtasticDatabase, Int>()
     private val activeReaders = mutableMapOf<MeshtasticDatabase, Int>()
+    // Per-instance identity; guarded by writerTrackerMutex.
+    private val databaseIdentities = mutableMapOf<MeshtasticDatabase, Long>()
+    private var nextDatabaseIdentity = 0L
     private val drainWaiters = mutableMapOf<MeshtasticDatabase, MutableList<CompletableDeferred<Unit>>>()
 
     /**
@@ -419,6 +422,41 @@ open class DatabaseManager(private val datastore: DatabaseDataStore, private val
      * [FLOW_FIRST_EMISSION_TIMEOUT_MS], and the resulting [DbFlowStalledException] is the only failure that triggers
      * recovery; every other failure propagates.
      */
+    override fun <T> observeCurrentDbWithIdentity(
+        name: String?,
+        query: (MeshtasticDatabase, Long) -> Flow<T>,
+    ): Flow<Pair<Long, T>> = observeCurrentDb(name) { database ->
+        flow {
+            val sourceId = writerTrackerMutex.withLock { identityForDatabaseLocked(database) }
+            emitAll(query(database, sourceId).map { sourceId to it })
+        }
+    }
+
+    private fun identityForDatabaseLocked(database: MeshtasticDatabase): Long =
+        databaseIdentities.getOrPut(database) { ++nextDatabaseIdentity }
+
+    override suspend fun <T> withReadDbIfCurrent(
+        sourceId: Long,
+        block: suspend (MeshtasticDatabase) -> T,
+    ): T? = withManagerOperation {
+        val database = writerTrackerMutex.withLock {
+            checkOpen()
+            val current = _currentDb.value
+            if (identityForDatabaseLocked(current) != sourceId) null
+            else current.also { activeReaders[it] = (activeReaders[it] ?: 0) + 1 }
+        } ?: return@withManagerOperation null
+        try {
+            withContext(dispatchers.io) {
+                currentCoroutineContext().ensureActive()
+                val result = block(database)
+                currentCoroutineContext().ensureActive()
+                result
+            }
+        } finally {
+            withContext(NonCancellable) { endRead(database) }
+        }
+    }
+
     override fun <T> observeCurrentDb(name: String?, query: (MeshtasticDatabase) -> Flow<T>): Flow<T> = flow {
         val consecutivePoolRecoveries = atomic(0)
         val coroutineName = CoroutineName(name ?: callerOf(query))

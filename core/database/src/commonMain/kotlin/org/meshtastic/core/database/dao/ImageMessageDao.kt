@@ -27,7 +27,7 @@ interface ImageMessageDao {
     @Query(
         "SELECT id, image_id AS imageId, contact_key AS contactKey, " +
             "from_num AS fromNum, to_num AS toNum, received_time AS receivedTime, " +
-            "is_outgoing AS isOutgoing, width, height " +
+            "is_outgoing AS isOutgoing, width, height, 0 AS sourceId " +
             "FROM image_message WHERE contact_key = :contactKey " +
             "ORDER BY received_time ASC, id ASC",
     )

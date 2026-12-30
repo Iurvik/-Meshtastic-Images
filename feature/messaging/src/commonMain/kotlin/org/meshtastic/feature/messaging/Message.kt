@@ -237,7 +237,7 @@ fun MessageScreen(
     val quickChatActions by viewModel.quickChatActions.collectAsStateWithLifecycle(initialValue = emptyList())
     val pagedMessages = viewModel.getMessagesFromPaged(contactKey).collectAsLazyPagingItems()
     val imageMetadata by viewModel.getImageMetadataFlow(contactKey).collectAsStateWithLifecycle(initialValue = emptyList())
-    val loadImageById: suspend (Long) -> ImageMessage? = remember(viewModel) { { id -> viewModel.getImageById(id) } }
+    val loadImageById: suspend (Long, Long) -> ImageMessage? = remember(viewModel) { { sourceId, id -> viewModel.getImageById(sourceId, id) } }
     val contactSettings by viewModel.contactSettings.collectAsStateWithLifecycle(initialValue = emptyMap())
     val homoglyphEncodingEnabled by viewModel.homoglyphEncodingEnabled.collectAsStateWithLifecycle(initialValue = false)
 

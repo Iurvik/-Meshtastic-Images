@@ -38,9 +38,11 @@ class ImageRepositoryImpl(
 ) : ImageRepository {
 
     override fun observeImageMetadata(contactKey: String): Flow<List<ImageMessageMetadata>> =
-        dbManager.observeCurrentDb("ImageRepository.observeImageMetadata") { db ->
-            db.imageMessageDao().observeImageMetadata(contactKey)
-        }
+        dbManager.observeCurrentDbWithIdentity("ImageRepository.observeImageMetadata") { db, sourceId ->
+            db.imageMessageDao().observeImageMetadata(contactKey).map { rows ->
+                rows.map { it.copy(sourceId = sourceId) }
+            }
+        }.map { (_, rows) -> rows }
 
     override fun observeImages(contactKey: String): Flow<List<ImageMessage>> =
         dbManager
@@ -63,9 +65,9 @@ class ImageRepositoryImpl(
             .withReadDb { it.imageMessageDao().getImage(imageId, fromNum) }
             ?.toModel()
 
-    override suspend fun getImageById(id: Long): ImageMessage? =
+    override suspend fun getImageById(sourceId: Long, id: Long): ImageMessage? =
         dbManager
-            .withReadDb { it.imageMessageDao().getImageById(id) }
+            .withReadDbIfCurrent(sourceId) { it.imageMessageDao().getImageById(id) }
             ?.toModel()
 
     override suspend fun delete(id: Long) {
