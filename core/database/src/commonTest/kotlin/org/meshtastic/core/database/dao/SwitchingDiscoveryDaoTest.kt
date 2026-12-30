@@ -204,7 +204,7 @@ class SwitchingDiscoveryDaoTest {
     /** Minimal [DatabaseProvider] whose active DB the test can swap, mirroring a device/DB switch. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private class TestProvider(private val initialDb: MeshtasticDatabase) : DatabaseProvider {
-        private val _currentDb = MutableStateFlow(db)
+        private val _currentDb = MutableStateFlow(initialDb)
         private var writesAvailable = true
         override val currentDb: StateFlow<MeshtasticDatabase> = _currentDb
 
