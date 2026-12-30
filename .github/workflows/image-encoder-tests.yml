@@ -35,7 +35,7 @@ jobs:
         run: ./gradlew :feature:messaging:compileAndroidMain :core:database:compileAndroidMain :core:data:compileAndroidMain :core:service:compileAndroidMain
 
       - name: Run messaging image row cancellation Compose test
-        run: ./gradlew :feature:messaging:wasmJsBrowserTest -Pmeshtastic.web=true -Pci=true -Pkotlin.daemon.useFallbackStrategy=false --continue
+        run: ./gradlew :feature:messaging:wasmJsBrowserTest -Pmeshtastic.web=true -Pci=true -Pkotlin.daemon.useFallbackStrategy=false -Dorg.gradle.isolated-projects=false --continue
 
       - name: Run image protocol and encoder tests
         run: |
@@ -107,7 +107,7 @@ jobs:
         run: |
           schema_file=core/database/schemas/org.meshtastic.core.database.MeshtasticDatabase/74.json
           test -s "$schema_file"
-          python3 -c 'import json, pathlib; p = pathlib.Path("'"$schema_file"'"); data = json.loads(p.read_text()); assert data["database"]["version"] == 74, f"Unexpected Room schema version: {data[chr(100)+chr(97)+chr(116)+chr(97)][chr(98)+chr(97)+chr(116)+chr(97)][chr(118)+chr(101)+chr(114)+chr(115)+chr(105)+chr(111)+chr(110)]}"'
+          python3 -c 'import json, pathlib; p = pathlib.Path("'"$schema_file"'"); data = json.loads(p.read_text()); assert data["database"]["version"] == 74, f"Unexpected Room schema version: {data[chr(100)+chr(97)+chr(116)+chr(97)][chr(98)+chr(97)+chr(116)+chr(97)][chr(118)+chr(101)+chr(114)+chr(115)+chr(105)+chr(111)+chr(110)]}'
 
       - name: Upload Room schemas
         uses: actions/upload-artifact@v4
