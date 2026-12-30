@@ -50,4 +50,7 @@ class SingleDatabaseProvider : DatabaseProvider {
         if (sourceId == 1L) block(database) else null
 
     override suspend fun <T> withDb(block: suspend (MeshtasticDatabase) -> T): T? = block(database)
+
+    override suspend fun <T> withDbForAddress(address: String, block: suspend (MeshtasticDatabase) -> T): T? =
+        block(database)
 }
