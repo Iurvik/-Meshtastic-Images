@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.runTest
 import org.meshtastic.core.database.DatabaseProvider
@@ -202,7 +203,7 @@ class SwitchingDiscoveryDaoTest {
 
     /** Minimal [DatabaseProvider] whose active DB the test can swap, mirroring a device/DB switch. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private class TestProvider(db: MeshtasticDatabase) : DatabaseProvider {
+    private class TestProvider(private val initialDb: MeshtasticDatabase) : DatabaseProvider {
         private val _currentDb = MutableStateFlow(db)
         private var writesAvailable = true
         override val currentDb: StateFlow<MeshtasticDatabase> = _currentDb
@@ -210,7 +211,7 @@ class SwitchingDiscoveryDaoTest {
         override fun <T> observeCurrentDb(name: String?, query: (MeshtasticDatabase) -> Flow<T>): Flow<T> =
             currentDb.flatMapLatest(query)
 
-        private fun sourceId(db: MeshtasticDatabase): Long = if (db === dbA) 1L else 2L
+        private fun sourceId(db: MeshtasticDatabase): Long = if (db === initialDb) 1L else 2L
 
         override fun <T> observeCurrentDbWithIdentity(
             name: String?,
