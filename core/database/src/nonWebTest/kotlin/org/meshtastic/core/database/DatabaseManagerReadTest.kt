@@ -22,6 +22,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import org.meshtastic.core.database.entity.ImageMessageEntity
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
@@ -314,6 +315,78 @@ class DatabaseManagerReadTest : DatabaseManagerTestFixture() {
         assertEquals(1, manager.closedDatabases.count { it === victim })
         assertTrue(reopened !== victim, "a later read must use a newly opened pool, not the evicted victim")
         assertEquals(0, manager.debugReaderCount(victim))
+    }
+
+
+    @Test
+    fun imageReadRejectsStaleDatabaseIdentityAfterSwitchAndCancelsInFlightRead() = runTest(testDispatcher) {
+        manager.switchActiveDatabase("addrA")
+        val databaseA = manager.currentDb.value
+        val imageBytesA = byteArrayOf(1, 2, 3, 4)
+        val imageBytesB = byteArrayOf(5, 6, 7, 8)
+        val imageAId =
+            databaseA.imageMessageDao().insert(
+                ImageMessageEntity(
+                    imageId = 42,
+                    contactKey = "contact",
+                    fromNum = 123,
+                    toNum = 456,
+                    receivedTime = 1L,
+                    isOutgoing = false,
+                    imageData = imageBytesA,
+                ),
+            )
+        val sourceA =
+            manager.observeCurrentDbWithIdentity { _, sourceId ->
+                kotlinx.coroutines.flow.flowOf(sourceId)
+            }.first().first
+
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val inFlightRead =
+            async {
+                manager.withReadDbIfCurrent(sourceA) { database ->
+                    assertTrue(database === databaseA)
+                    readStarted.complete(Unit)
+                    releaseRead.await()
+                    database.imageMessageDao().getImageById(imageAId)
+                }
+            }
+
+        readStarted.await()
+        assertEquals(1, manager.debugReaderCount(databaseA))
+
+        manager.switchActiveDatabase("addrB")
+        val databaseB = manager.currentDb.value
+        assertTrue(databaseB !== databaseA)
+        val imageBId =
+            databaseB.imageMessageDao().insert(
+                ImageMessageEntity(
+                    imageId = 42,
+                    contactKey = "contact",
+                    fromNum = 123,
+                    toNum = 456,
+                    receivedTime = 2L,
+                    isOutgoing = false,
+                    imageData = imageBytesB,
+                ),
+            )
+        assertEquals(imageAId, imageBId, "independent databases must reproduce the local row-id collision")
+
+        assertEquals(null, manager.withReadDbIfCurrent(sourceA) { it.imageMessageDao().getImageById(imageBId) })
+
+        val sourceB =
+            manager.observeCurrentDbWithIdentity { _, sourceId ->
+                kotlinx.coroutines.flow.flowOf(sourceId)
+            }.first().first
+        assertTrue(sourceB != sourceA)
+        val imageFromB = manager.withReadDbIfCurrent(sourceB) { it.imageMessageDao().getImageById(imageBId) }
+        assertTrue(imageFromB != null)
+        assertTrue(imageFromB.imageData.contentEquals(imageBytesB))
+
+        inFlightRead.cancelAndJoin()
+        assertEquals(0, manager.debugReaderCount(databaseA))
+        assertEquals(0, manager.debugReaderCount(databaseB))
     }
 
     @Test
