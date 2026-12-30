@@ -585,6 +585,35 @@ private fun timelineItemDisplayTime(item: ChatTimelineItem): Long = when (item) 
     is ChatTimelineItem.Image -> item.metadata.receivedTime
 }
 
+/**
+ * Loads an image for one timeline identity. The effect is cancelled when the database source or image changes.
+ * Updated callbacks prevent callback identity changes from restarting an otherwise valid load.
+ */
+@Composable
+internal fun <T> LoadTimelineImage(
+    sourceId: Long,
+    imageId: Long,
+    load: suspend (Long, Long) -> T?,
+    onLoaded: (T) -> Unit,
+    onFailed: () -> Unit,
+) {
+    val currentOnLoaded by rememberUpdatedState(onLoaded)
+    val currentOnFailed by rememberUpdatedState(onFailed)
+
+    LaunchedEffect(sourceId, imageId, load) {
+        try {
+            val result = load(sourceId, imageId)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (result == null) currentOnFailed() else currentOnLoaded(result)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            currentOnFailed()
+        }
+    }
+}
+
 @Composable
 private fun RenderTimelineImageMetadata(
     metadata: ImageMessageMetadata,
@@ -595,37 +624,34 @@ private fun RenderTimelineImageMetadata(
     }
     var loadFailed by remember(metadata.sourceId, metadata.id) { mutableStateOf(false) }
 
-    LaunchedEffect(metadata.sourceId, metadata.id, loadImageById) {
-        if (bitmap == null) {
-            val image = try {
-                loadImageById(metadata.sourceId, metadata.id)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            if (image == null) {
-                loadFailed = true
-            } else if (image.width > 0 && image.height > 0 &&
-                image.imageData.size == image.width * image.height * 4
-            ) {
-                val decoded = try {
-                    rgbaToImageBitmap(image.width, image.height, image.imageData)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                if (decoded != null) {
-                    ImageBitmapMemoryCache.put(metadata.sourceId, metadata.id, decoded)
-                    bitmap = decoded
+    if (bitmap == null && !loadFailed) {
+        LoadTimelineImage(
+            sourceId = metadata.sourceId,
+            imageId = metadata.id,
+            load = loadImageById,
+            onLoaded = { image ->
+                if (image.width > 0 && image.height > 0 &&
+                    image.imageData.size == image.width * image.height * 4
+                ) {
+                    val decoded = try {
+                        rgbaToImageBitmap(image.width, image.height, image.imageData)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (decoded != null) {
+                        ImageBitmapMemoryCache.put(metadata.sourceId, metadata.id, decoded)
+                        bitmap = decoded
+                    } else {
+                        loadFailed = true
+                    }
                 } else {
                     loadFailed = true
                 }
-            } else {
-                loadFailed = true
-            }
-        }
+            },
+            onFailed = { loadFailed = true },
+        )
     }
 
     Surface(

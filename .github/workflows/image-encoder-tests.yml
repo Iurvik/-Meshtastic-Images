@@ -34,6 +34,9 @@ jobs:
       - name: Compile Android main
         run: ./gradlew :feature:messaging:compileAndroidMain :core:database:compileAndroidMain :core:data:compileAndroidMain :core:service:compileAndroidMain
 
+      - name: Run messaging image row cancellation Compose test
+        run: ./gradlew :feature:messaging:wasmJsBrowserTest -Pmeshtastic.web=true -Pci=true -Pkotlin.daemon.useFallbackStrategy=false --continue
+
       - name: Run image protocol and encoder tests
         run: |
           ./gradlew :feature:messaging:jvmTest \
