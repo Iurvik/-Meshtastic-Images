@@ -319,6 +319,8 @@ internal fun Project.configureWebApplication() {
         enabled = path == SHARED_PLAYWRIGHT_INSTALL
     }
     configureSkikoForWasmTests(extensions.getByType(KotlinMultiplatformExtension::class.java))
+    addImportMapPackagePrefixes()
+    serveSqliteWorkerToBrowserTests()
     preloadWasmInDistribution()
 
     val warningsAsErrors = kotlinWarningsAsErrors
