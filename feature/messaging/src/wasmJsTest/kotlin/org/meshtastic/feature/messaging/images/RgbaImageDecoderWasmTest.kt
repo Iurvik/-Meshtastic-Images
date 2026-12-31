@@ -24,7 +24,7 @@ import kotlin.test.assertFailsWith
 class RgbaImageDecoderWasmTest {
     @Test
     fun decodesPngPixelsAndCompositesTransparencyOverWhite() = runTest {
-        val decoded = decodeRgba(transparentPng)
+        val decoded = decodeRgbaImage(transparentPng)
 
         assertEquals(2, decoded.width)
         assertEquals(1, decoded.height)
@@ -37,7 +37,7 @@ class RgbaImageDecoderWasmTest {
     @Test
     fun rejectsMalformedImageBytes() = runTest {
         assertFailsWith<IllegalArgumentException> {
-            decodeRgba(byteArrayOf(1, 2, 3, 4))
+            decodeRgbaImage(byteArrayOf(1, 2, 3, 4))
         }
     }
 

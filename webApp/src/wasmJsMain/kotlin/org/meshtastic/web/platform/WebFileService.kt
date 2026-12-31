@@ -24,6 +24,7 @@ import okio.BufferedSource
 import org.meshtastic.core.common.util.CommonUri
 import org.meshtastic.core.repository.FileService
 import org.meshtastic.core.ui.util.readWebFile
+import org.meshtastic.core.ui.util.releasePickedWebFile
 import org.meshtastic.core.ui.util.writeWebFile
 
 /**
@@ -44,12 +45,26 @@ class WebFileService : FileService {
         false
     }
 
+    override suspend fun read(uri: CommonUri, block: suspend (BufferedSource) -> Unit): Boolean =
+        readPickedFile(uri, maxBytes = null, block)
+
+    override suspend fun read(
+        uri: CommonUri,
+        maxBytes: Long,
+        block: suspend (BufferedSource) -> Unit,
+    ): Boolean {
+        require(maxBytes >= 0) { "Maximum file size must not be negative" }
+        return readPickedFile(uri, maxBytes, block)
+    }
+
     @Suppress("TooGenericExceptionCaught")
-    override suspend fun read(uri: CommonUri, block: suspend (BufferedSource) -> Unit): Boolean = try {
-        val bytes = readWebFile(uri)
-        if (bytes == null) {
-            false
-        } else {
+    private suspend fun readPickedFile(
+        uri: CommonUri,
+        maxBytes: Long?,
+        block: suspend (BufferedSource) -> Unit,
+    ): Boolean = try {
+        val bytes = readWebFile(uri, maxBytes)
+        if (bytes == null) false else {
             block(Buffer().write(bytes))
             true
         }
@@ -58,5 +73,7 @@ class WebFileService : FileService {
     } catch (e: Throwable) {
         Logger.e(e) { "Failed to read from URI: $uri" }
         false
+    } finally {
+        releasePickedWebFile(uri)
     }
 }

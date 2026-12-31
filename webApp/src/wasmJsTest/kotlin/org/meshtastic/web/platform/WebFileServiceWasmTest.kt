@@ -24,12 +24,14 @@ import org.khronos.webgl.Int8Array
 import org.khronos.webgl.toInt8Array
 import org.meshtastic.core.common.util.CommonUri
 import org.meshtastic.core.ui.util.registerPickedFile
+import org.meshtastic.core.ui.util.readWebFile
 import kotlin.js.JsAny
 import kotlin.js.js
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WebFileServiceWasmTest {
@@ -41,8 +43,9 @@ class WebFileServiceWasmTest {
         val uri = registerPickedFile(browserFile(expected), "fixture.bin")
         var actual: ByteArray? = null
 
-        assertTrue(service.read(uri) { source -> actual = source.readByteArray() })
+        assertTrue(service.read(uri, 1024L) { source -> actual = source.readByteArray() })
         assertContentEquals(expected, actual)
+        assertNull(readWebFile(uri))
     }
 
     @Test
@@ -59,7 +62,8 @@ class WebFileServiceWasmTest {
     fun returnsFalseWhenTheConsumerCannotReadTheSource() = runTest {
         val uri = registerPickedFile(browserFile(byteArrayOf(4, 5, 6)), "fixture.bin")
 
-        assertFalse(service.read(uri) { error("consumer failure") })
+        assertFalse(service.read(uri, 1024L) { error("consumer failure") })
+        assertNull(readWebFile(uri))
     }
 
     @Test
@@ -67,8 +71,17 @@ class WebFileServiceWasmTest {
         val uri = registerPickedFile(browserFile(byteArrayOf(4, 5, 6)), "fixture.bin")
 
         assertFailsWith<CancellationException> {
-            service.read(uri) { throw CancellationException("test cancellation") }
+            service.read(uri, 1024L) { throw CancellationException("test cancellation") }
         }
+        assertNull(readWebFile(uri))
+    }
+
+    @Test
+    fun rejectsOversizedBrowserFileBeforeReadingItsBytesAndReleasesIt() = runTest {
+        val uri = registerPickedFile(browserFile(byteArrayOf(1, 2, 3, 4)), "fixture.bin")
+
+        assertFalse(service.read(uri, 3L) { error("oversized file must not reach the consumer") })
+        assertNull(readWebFile(uri))
     }
 
 }

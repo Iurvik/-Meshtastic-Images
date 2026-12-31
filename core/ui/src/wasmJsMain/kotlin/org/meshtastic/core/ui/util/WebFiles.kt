@@ -77,9 +77,22 @@ suspend fun writeWebFile(uri: CommonUri, bytes: ByteArray): Boolean = when (val 
 }
 
 /** The bytes of the file [uri] was minted for, or null when [uri] is not a picked file. */
-suspend fun readWebFile(uri: CommonUri): ByteArray? {
+suspend fun readWebFile(uri: CommonUri, maxBytes: Long? = null): ByteArray? {
     val target = targetFor(uri) as? WebFileTarget.Picked ?: return null
+    if (maxBytes != null) {
+        require(maxBytes >= 0) { "Maximum file size must not be negative" }
+        require(fileSize(target.file) <= maxBytes.toDouble()) {
+            "Selected file exceeds the maximum allowed size of $maxBytes bytes"
+        }
+    }
     return int8View(fileArrayBuffer(target.file).await()).toByteArray()
+}
+
+/** Releases a picked browser File after its one-shot read, including failed and cancelled reads. */
+fun releasePickedWebFile(uri: CommonUri) {
+    val id = if (uri.scheme == WEB_FILE_SCHEME) uri.authority?.toIntOrNull() else null
+    val target = id?.let(targets::get)
+    if (target is WebFileTarget.Picked) targets.remove(id)
 }
 
 /**
@@ -187,5 +200,7 @@ private fun openFilePicker(accept: String?, callback: (JsAny?) -> Unit) {
 private fun fileName(file: JsAny): String = js("file.name")
 
 private fun fileArrayBuffer(file: JsAny): Promise<JsAny> = js("file.arrayBuffer()")
+
+private fun fileSize(file: JsAny): Double = js("file.size")
 
 private fun int8View(buffer: JsAny): Int8Array = js("new Int8Array(buffer)")

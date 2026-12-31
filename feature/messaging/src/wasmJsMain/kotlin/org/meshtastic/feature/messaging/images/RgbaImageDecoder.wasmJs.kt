@@ -18,6 +18,7 @@ import org.meshtastic.core.common.util.CommonUri
 import org.meshtastic.core.ui.di.CoreUiCommonAccessors
 
 private const val MAX_DECODED_SIDE = 768
+const val MAX_IMAGE_FILE_BYTES: Long = 20L * 1024L * 1024L
 
 @Composable
 actual fun rememberRgbaImageDecoder(): suspend (CommonUri) -> DecodedRgbaImage {
@@ -26,7 +27,7 @@ actual fun rememberRgbaImageDecoder(): suspend (CommonUri) -> DecodedRgbaImage {
         { uri ->
             val encoded = withContext(Dispatchers.Default) {
                 var bytes: ByteArray? = null
-                val read = fileService.read(uri) { source -> bytes = source.readByteArray() }
+                val read = fileService.read(uri, MAX_IMAGE_FILE_BYTES) { source -> bytes = source.readByteArray() }
                 check(read) { "Unable to read the selected image" }
                 checkNotNull(bytes) { "The selected image was empty" }
             }
@@ -36,9 +37,12 @@ actual fun rememberRgbaImageDecoder(): suspend (CommonUri) -> DecodedRgbaImage {
     }
 }
 
-internal suspend fun decodeRgba(encoded: ByteArray): DecodedRgbaImage {
+suspend fun decodeRgbaImage(encoded: ByteArray): DecodedRgbaImage {
     currentCoroutineContext().ensureActive()
     require(encoded.isNotEmpty()) { "The selected image is empty" }
+    require(encoded.size.toLong() <= MAX_IMAGE_FILE_BYTES) {
+        "Selected image exceeds the maximum allowed size of $MAX_IMAGE_FILE_BYTES bytes"
+    }
 
     val data = Data.makeFromBytes(encoded)
     try {
