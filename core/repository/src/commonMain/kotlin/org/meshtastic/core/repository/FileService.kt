@@ -41,8 +41,10 @@ interface FileService {
     suspend fun read(uri: CommonUri, maxBytes: Long, block: suspend (BufferedSource) -> Unit): Boolean {
         require(maxBytes >= 0) { "Maximum file size must not be negative" }
         return read(uri) { source ->
-            require(!source.request(maxBytes + 1)) {
-                "File exceeds the maximum allowed size of $maxBytes bytes"
+            if (maxBytes < Long.MAX_VALUE) {
+                require(!source.request(maxBytes + 1)) {
+                    "File exceeds the maximum allowed size of $maxBytes bytes"
+                }
             }
             block(source)
         }

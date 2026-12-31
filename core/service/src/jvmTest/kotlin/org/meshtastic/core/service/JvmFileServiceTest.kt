@@ -65,4 +65,35 @@ class JvmFileServiceTest {
         assertTrue(read)
         assertEquals("config", text)
     }
+
+    @Test
+    fun `bounded read accepts a file exactly at the limit and rejects one byte over`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val service = JvmFileService(CoroutineDispatchers(dispatcher, dispatcher, dispatcher))
+        val exactLimit = File(dir, "exact-limit.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val overLimit = File(dir, "over-limit.bin").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        var bytes: ByteArray? = null
+
+        assertTrue(service.read(CommonUri.parse(exactLimit.toURI().toString()), 3L) {
+            bytes = it.readByteArray()
+        })
+        assertEquals(listOf<Byte>(1, 2, 3), bytes?.toList())
+
+        assertTrue(!service.read(CommonUri.parse(overLimit.toURI().toString()), 3L) {
+            error("oversized file must not reach the consumer")
+        })
+    }
+
+    @Test
+    fun `bounded read supports the largest Long limit without overflow`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val service = JvmFileService(CoroutineDispatchers(dispatcher, dispatcher, dispatcher))
+        val source = File(dir, "small.bin").apply { writeText("config") }
+        var text: String? = null
+
+        assertTrue(service.read(CommonUri.parse(source.toURI().toString()), Long.MAX_VALUE) {
+            text = it.readUtf8()
+        })
+        assertEquals("config", text)
+    }
 }
