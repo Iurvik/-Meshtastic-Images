@@ -20,6 +20,7 @@ package org.meshtastic.web.platform
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import org.khronos.webgl.Int8Array
 import org.khronos.webgl.toInt8Array
 import org.meshtastic.core.common.util.CommonUri
 import org.meshtastic.core.ui.util.registerPickedFile
@@ -70,8 +71,9 @@ class WebFileServiceWasmTest {
         }
     }
 
-    private fun browserFile(bytes: ByteArray): JsAny {
-        val data = bytes.toInt8Array()
-        return js("new File([data], 'fixture.bin', { type: 'application/octet-stream' })")
-    }
 }
+
+private fun browserFile(bytes: ByteArray): JsAny = createBrowserFile(bytes.toInt8Array())
+
+private fun createBrowserFile(data: Int8Array): JsAny =
+    js("new File([data], 'fixture.bin', { type: 'application/octet-stream' })")

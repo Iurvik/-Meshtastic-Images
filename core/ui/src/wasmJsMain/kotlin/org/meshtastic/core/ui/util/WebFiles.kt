@@ -123,7 +123,7 @@ internal fun launchOpenFile(mimeType: String, onUriReceived: (CommonUri?) -> Uni
 }
 
 /** Registers a browser-picked file and returns the short-lived URI used by [readWebFile]. */
-internal fun registerPickedFile(file: JsAny, name: String): CommonUri =
+fun registerPickedFile(file: JsAny, name: String): CommonUri =
     register(WebFileTarget.Picked(file), name)
 
 /** Opens the file picker for an image and hands back the picked `File`, or null when the user cancels. */
