@@ -36,7 +36,7 @@ actual fun rememberRgbaImageDecoder(): suspend (CommonUri) -> DecodedRgbaImage {
     }
 }
 
-private suspend fun decodeRgba(encoded: ByteArray): DecodedRgbaImage {
+internal suspend fun decodeRgba(encoded: ByteArray): DecodedRgbaImage {
     currentCoroutineContext().ensureActive()
     require(encoded.isNotEmpty()) { "The selected image is empty" }
 
