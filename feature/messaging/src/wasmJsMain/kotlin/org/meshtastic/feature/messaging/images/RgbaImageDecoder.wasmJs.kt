@@ -32,7 +32,7 @@ actual fun rememberRgbaImageDecoder(): suspend (CommonUri) -> DecodedRgbaImage {
                 checkNotNull(bytes) { "The selected image was empty" }
             }
             currentCoroutineContext().ensureActive()
-            withContext(Dispatchers.Default) { decodeRgba(encoded) }
+            withContext(Dispatchers.Default) { decodeRgbaImage(encoded) }
         }
     }
 }
