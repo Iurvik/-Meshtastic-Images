@@ -118,9 +118,13 @@ internal fun launchOpenFile(mimeType: String, onUriReceived: (CommonUri?) -> Uni
     // A generic type would grey out files the browser cannot classify (a .db backup has no registered type).
     val accept = mimeType.takeUnless { it.isBlank() || it == "*/*" || it == "application/octet-stream" }
     openFilePicker(accept) { file ->
-        onUriReceived(file?.let { register(WebFileTarget.Picked(it), fileName(it)) })
+        onUriReceived(file?.let { registerPickedFile(it, fileName(it)) })
     }
 }
+
+/** Registers a browser-picked file and returns the short-lived URI used by [readWebFile]. */
+internal fun registerPickedFile(file: JsAny, name: String): CommonUri =
+    register(WebFileTarget.Picked(file), name)
 
 /** Opens the file picker for an image and hands back the picked `File`, or null when the user cancels. */
 internal fun pickImageFile(onPicked: (JsAny?) -> Unit) = openFilePicker("image/*", onPicked)

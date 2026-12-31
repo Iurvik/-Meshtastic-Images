@@ -41,6 +41,14 @@ jobs:
           -Pkotlin.daemon.useFallbackStrategy=false
           -Dorg.gradle.isolated-projects=false
 
+      - name: Run webApp browser integration tests
+        run: >
+          ./gradlew :webApp:wasmJsBrowserTest
+          -Pmeshtastic.web=true
+          -Pci=true
+          -Pkotlin.daemon.useFallbackStrategy=false
+          -Dorg.gradle.isolated-projects=false
+
       - name: Build complete WASM web distribution
         run: >
           ./gradlew :webApp:wasmJsBrowserDistribution

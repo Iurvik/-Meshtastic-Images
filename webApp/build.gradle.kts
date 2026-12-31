@@ -100,6 +100,11 @@ val copyPwaIcons =
 
 kotlin {
     sourceSets {
+        wasmJsTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+        }
+
         wasmJsMain.get().kotlin.srcDir(generateWebBuildConfig.map { buildConfigOutputDir })
         wasmJsMain.get().resources.srcDir(copyPwaIcons)
 

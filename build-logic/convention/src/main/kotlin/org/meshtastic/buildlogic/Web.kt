@@ -297,11 +297,28 @@ internal fun Project.configureWebApplication() {
     extensions.configure<KotlinMultiplatformExtension> {
         wasmJs {
             outputModuleName.set("webApp")
-            browser { commonWebpackConfig { outputFileName = "webApp.js" } }
+            browser {
+                commonWebpackConfig { outputFileName = "webApp.js" }
+                @OptIn(ExperimentalJsTestDsl::class)
+                test {
+                    chromium()
+                    timeout.set(BROWSER_TEST_RUN_BUDGET)
+                }
+            }
             binaries.executable()
         }
     }
     configureWasmJsCompilations()
+    tasks.withType<KotlinJsTest>()
+        .named { it == "wasmJsBrowserTest" }
+        .configureEach {
+            timeout.set(BROWSER_TEST_TIMEOUT)
+            dependsOn(SHARED_PLAYWRIGHT_INSTALL)
+        }
+    tasks.named { it == PLAYWRIGHT_INSTALL_TASK }.configureEach {
+        enabled = path == SHARED_PLAYWRIGHT_INSTALL
+    }
+    configureSkikoForWasmTests(extensions.getByType(KotlinMultiplatformExtension::class.java))
     preloadWasmInDistribution()
 
     val warningsAsErrors = kotlinWarningsAsErrors
