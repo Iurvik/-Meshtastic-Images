@@ -60,13 +60,29 @@ class AndroidImageDecoderTest {
     }
 
     private fun removeExifApp1Segment(jpeg: ByteArray): ByteArray {
-        assertTrue(jpeg.size > 6)
-        assertEquals(0xFF, jpeg[2].toInt() and 0xFF)
-        assertEquals(0xE1, jpeg[3].toInt() and 0xFF)
-        val segmentLength = ((jpeg[4].toInt() and 0xFF) shl 8) or (jpeg[5].toInt() and 0xFF)
-        val segmentEnd = 2 + segmentLength
-        assertTrue(segmentLength >= 2 && segmentEnd <= jpeg.size)
-        return jpeg.copyOfRange(0, 2) + jpeg.copyOfRange(segmentEnd, jpeg.size)
+        assertTrue(jpeg.size >= 4)
+        assertEquals(0xFF, jpeg[0].toInt() and 0xFF)
+        assertEquals(0xD8, jpeg[1].toInt() and 0xFF)
+
+        var offset = 2
+        while (offset + 4 <= jpeg.size) {
+            assertEquals(0xFF, jpeg[offset].toInt() and 0xFF)
+            val marker = jpeg[offset + 1].toInt() and 0xFF
+            if (marker == 0xDA || marker == 0xD9) break
+
+            val segmentLength =
+                ((jpeg[offset + 2].toInt() and 0xFF) shl 8) or
+                    (jpeg[offset + 3].toInt() and 0xFF)
+            assertTrue(segmentLength >= 2)
+            val segmentEnd = offset + 2 + segmentLength
+            assertTrue(segmentEnd <= jpeg.size)
+
+            if (marker == 0xE1) {
+                return jpeg.copyOfRange(0, offset) + jpeg.copyOfRange(segmentEnd, jpeg.size)
+            }
+            offset = segmentEnd
+        }
+        error("JPEG does not contain an EXIF APP1 segment")
     }
 
     private companion object {
