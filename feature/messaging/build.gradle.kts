@@ -47,7 +47,6 @@ kotlin {
 
         commonTest.dependencies { implementation(libs.compose.multiplatform.ui.test) }
 
-        androidHostTest.dependencies { implementation(libs.robolectric) }
 
         jvmTest.dependencies { implementation(compose.desktop.currentOs) }
     }
