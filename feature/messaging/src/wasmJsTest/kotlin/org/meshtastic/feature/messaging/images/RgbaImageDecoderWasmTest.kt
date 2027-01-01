@@ -37,9 +37,10 @@ class RgbaImageDecoderWasmTest {
         )
     }
 
+    @OptIn(ExperimentalEncodingApi::class)
     @Test
     fun appliesExifOrientationToRealJpeg() = runTest {
-        val decoded = decodeRgbaImage(exifOrientation6Jpeg())
+        val decoded = decodeRgbaImage(Base64.decode(exifOrientation6JpegBase64))
 
         assertEquals(2, decoded.width)
         assertEquals(3, decoded.height)
