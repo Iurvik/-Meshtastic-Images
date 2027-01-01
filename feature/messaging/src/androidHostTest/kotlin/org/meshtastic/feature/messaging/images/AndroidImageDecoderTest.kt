@@ -1,9 +1,12 @@
 package org.meshtastic.feature.messaging.images
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.util.Base64
 import com.eygraber.uri.toKmpUri
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +54,54 @@ class AndroidImageDecoderTest {
         assertEquals(expected.width, rotated.width)
         assertEquals(expected.height, rotated.height)
         assertContentEquals(expected.pixels, rotated.pixels)
+    }
+
+    @Test
+    fun decodeRgbaScalesLargeImagesToExactMaximumSide() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val image = Bitmap.createBitmap(4000, 2000, Bitmap.Config.ARGB_8888)
+        val encoded = ByteArrayOutputStream().use { output ->
+            try {
+                image.eraseColor(Color.RED)
+                assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+                output.toByteArray()
+            } finally {
+                image.recycle()
+            }
+        }
+        val uri = Uri.parse("content://image-decoder-test/large.png")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            ByteArrayInputStream(encoded)
+        }
+
+        val decoded = AndroidImageDecoder.decodeRgba(context, uri.toKmpUri())
+
+        assertEquals(768, decoded.width)
+        assertEquals(384, decoded.height)
+    }
+
+    @Test
+    fun decodeRgbaPreservesSmallImageDimensions() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val image = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
+        val encoded = ByteArrayOutputStream().use { output ->
+            try {
+                image.eraseColor(Color.BLUE)
+                assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+                output.toByteArray()
+            } finally {
+                image.recycle()
+            }
+        }
+        val uri = Uri.parse("content://image-decoder-test/small.png")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            ByteArrayInputStream(encoded)
+        }
+
+        val decoded = AndroidImageDecoder.decodeRgba(context, uri.toKmpUri())
+
+        assertEquals(640, decoded.width)
+        assertEquals(480, decoded.height)
     }
 
     @Test

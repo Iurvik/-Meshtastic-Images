@@ -34,14 +34,20 @@ internal object AndroidImageDecoder {
             throw IOException("Invalid image")
         }
 
+        val (targetWidth, targetHeight) = decodedImageSize(bounds.outWidth, bounds.outHeight, MAX_DECODED_SIDE)
         var sampleSize = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > MAX_DECODED_SIDE) {
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > MAX_DECODED_SIDE * 2) {
             sampleSize *= 2
         }
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val bitmap = openSelectedImage(context, androidUri, "pixels").use {
+        val decodedBitmap = openSelectedImage(context, androidUri, "pixels").use {
             BitmapFactory.decodeStream(it, null, options)
         } ?: throw IOException("Cannot decode selected image")
+        val bitmap = if (decodedBitmap.width != targetWidth || decodedBitmap.height != targetHeight) {
+            Bitmap.createScaledBitmap(decodedBitmap, targetWidth, targetHeight, true)
+        } else {
+            decodedBitmap
+        }
         try {
             val argb = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(argb, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -59,7 +65,8 @@ internal object AndroidImageDecoder {
             val oriented = orientRgbaPixels(rgba, bitmap.width, bitmap.height, encodedOrigin)
             DecodedRgbaImage(oriented.width, oriented.height, oriented.pixels)
         } finally {
-            bitmap.recycle()
+            if (bitmap !== decodedBitmap) bitmap.recycle()
+            decodedBitmap.recycle()
         }
     }
 
