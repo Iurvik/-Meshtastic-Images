@@ -11,6 +11,9 @@ internal fun decodedImageSize(width: Int, height: Int, maxSide: Int): Pair<Int, 
     return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
 }
 
+/** Maps EXIF Orientation values to the equivalent Skia encoded-origin ordinal. */
+internal fun encodedOriginFromExifOrientation(orientation: Int): Int = orientation.takeIf { it in 1..8 } ?: 1
+
 /** Pixel buffer after applying an encoded image origin. */
 internal data class OrientedRgbaPixels(val width: Int, val height: Int, val pixels: ByteArray)
 

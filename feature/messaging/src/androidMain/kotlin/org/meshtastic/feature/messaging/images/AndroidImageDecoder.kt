@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.ExifInterface
+import android.net.Uri
 import android.os.Process
 import android.util.Log
 import com.eygraber.uri.toAndroidUri
@@ -23,6 +25,7 @@ internal object AndroidImageDecoder {
         uri: CommonUri,
     ): DecodedRgbaImage = withContext(ioDispatcher) {
         val androidUri = uri.toAndroidUri()
+        val encodedOrigin = readEncodedOrigin(context, androidUri)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         openSelectedImage(context, androidUri, "bounds").use {
             BitmapFactory.decodeStream(it, null, bounds)
@@ -53,13 +56,25 @@ internal object AndroidImageDecoder {
                 rgba[offset + 2] = (((pixel and 0xFF) * alpha + 255 * inverseAlpha + 127) / 255).toByte()
                 rgba[offset + 3] = 0xFF.toByte()
             }
-            DecodedRgbaImage(bitmap.width, bitmap.height, rgba)
+            val oriented = orientRgbaPixels(rgba, bitmap.width, bitmap.height, encodedOrigin)
+            DecodedRgbaImage(oriented.width, oriented.height, oriented.pixels)
         } finally {
             bitmap.recycle()
         }
     }
 
-    private fun openSelectedImage(context: Context, uri: android.net.Uri, stage: String): InputStream {
+    private fun readEncodedOrigin(context: Context, uri: Uri): Int =
+        runCatching {
+            openSelectedImage(context, uri, "exif").use { input ->
+                val orientation = ExifInterface(input).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+                encodedOriginFromExifOrientation(orientation)
+            }
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    private fun openSelectedImage(context: Context, uri: Uri, stage: String): InputStream {
         val resolver = context.contentResolver
         val hasReadGrant = context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
             Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED

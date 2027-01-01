@@ -43,6 +43,15 @@ class RgbaImageDecodeUtilsTest {
     }
 
     @Test
+    fun mapsExifOrientationValuesToEncodedOrigins() {
+        for (orientation in 1..8) {
+            assertEquals(orientation, encodedOriginFromExifOrientation(orientation))
+        }
+        assertEquals(1, encodedOriginFromExifOrientation(0))
+        assertEquals(1, encodedOriginFromExifOrientation(9))
+    }
+
+    @Test
     fun appliesEveryEncodedOriginToAsymmetricRgbaGrid() {
         val source = ByteArray(2 * 3 * 4)
         for (pixel in 0 until 6) source[pixel * 4] = (pixel + 1).toByte()
