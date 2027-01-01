@@ -41,6 +41,17 @@ jobs:
           -Pkotlin.daemon.useFallbackStrategy=false
           -Dorg.gradle.isolated-projects=false
 
+      - name: Upload messaging WASM browser test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messaging-wasm-browser-test-reports
+          path: |
+            feature/messaging/build/test-results/wasmJsBrowserTest/
+            feature/messaging/build/reports/tests/wasmJsBrowserTest/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run webApp browser integration tests
         run: >
           ./gradlew :webApp:wasmJsBrowserTest

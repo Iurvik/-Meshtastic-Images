@@ -37,6 +37,17 @@ jobs:
       - name: Run messaging image row cancellation Compose test
         run: ./gradlew :feature:messaging:wasmJsBrowserTest -Pmeshtastic.web=true -Pci=true -Pkotlin.daemon.useFallbackStrategy=false -Dorg.gradle.isolated-projects=false --continue
 
+      - name: Upload messaging WASM browser test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messaging-wasm-browser-test-reports
+          path: |
+            feature/messaging/build/test-results/wasmJsBrowserTest/
+            feature/messaging/build/reports/tests/wasmJsBrowserTest/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run image protocol and encoder tests
         run: |
           ./gradlew :feature:messaging:jvmTest \
