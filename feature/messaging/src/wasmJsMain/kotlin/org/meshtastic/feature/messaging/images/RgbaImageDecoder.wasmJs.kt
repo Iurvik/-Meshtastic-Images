@@ -64,8 +64,9 @@ suspend fun decodeRgbaImage(encoded: ByteArray): DecodedRgbaImage {
                 codec.readPixels(bitmap)
                 currentCoroutineContext().ensureActive()
                 val pixels = checkNotNull(bitmap.readPixels()) { "Unable to read decoded image pixels" }
-                compositePremultipliedRgbaOnWhite(pixels)
-                return DecodedRgbaImage(width, height, pixels)
+                val oriented = orientRgbaPixels(pixels, width, height, codec.encodedOrigin.ordinal)
+                compositePremultipliedRgbaOnWhite(oriented.pixels)
+                return DecodedRgbaImage(oriented.width, oriented.height, oriented.pixels)
             } finally {
                 bitmap.close()
             }
