@@ -22,7 +22,8 @@ plugins {
 }
 
 kotlin {
-    // No withHostTest: commonTest holds Compose UI tests, which NPE on the host-test stubs' null Build.FINGERPRINT.
+    android { withHostTest { isIncludeAndroidResources = true } }
+
     sourceSets {
         commonMain.dependencies {
             implementation(projects.core.common)
@@ -45,6 +46,8 @@ kotlin {
         }
 
         commonTest.dependencies { implementation(libs.compose.multiplatform.ui.test) }
+
+        androidHostTest.dependencies { implementation(libs.robolectric) }
 
         jvmTest.dependencies { implementation(compose.desktop.currentOs) }
     }

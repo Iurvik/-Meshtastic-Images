@@ -64,14 +64,15 @@ internal object AndroidImageDecoder {
     }
 
     private fun readEncodedOrigin(context: Context, uri: Uri): Int =
+        openSelectedImage(context, uri, "exif").use(::readEncodedOrigin)
+
+    internal fun readEncodedOrigin(input: InputStream): Int =
         runCatching {
-            openSelectedImage(context, uri, "exif").use { input ->
-                val orientation = ExifInterface(input).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL,
-                )
-                encodedOriginFromExifOrientation(orientation)
-            }
+            val orientation = ExifInterface(input).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+            encodedOriginFromExifOrientation(orientation)
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
     private fun openSelectedImage(context: Context, uri: Uri, stage: String): InputStream {
