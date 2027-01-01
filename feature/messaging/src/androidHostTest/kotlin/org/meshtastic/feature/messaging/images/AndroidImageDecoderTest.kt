@@ -1,12 +1,20 @@
 package org.meshtastic.feature.messaging.images
 
+import android.net.Uri
 import android.util.Base64
+import com.eygraber.uri.toKmpUri
 import java.io.ByteArrayInputStream
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.meshtastic.core.common.util.CommonUri
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -21,9 +29,44 @@ class AndroidImageDecoderTest {
     }
 
     @Test
+    fun decodeRgbaAppliesExifOrientationToPixelsFromContentResolver() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val jpegWithExif = Base64.decode(EXIF_ORIENTATION_6_JPEG, Base64.DEFAULT)
+        val jpegWithoutExif = removeExifApp1Segment(jpegWithExif)
+        val normalUri = Uri.parse("content://image-decoder-test/normal.jpg")
+        val rotatedUri = Uri.parse("content://image-decoder-test/rotated.jpg")
+        val resolverShadow = shadowOf(context.contentResolver)
+
+        resolverShadow.registerInputStreamSupplier(normalUri) { ByteArrayInputStream(jpegWithoutExif) }
+        resolverShadow.registerInputStreamSupplier(rotatedUri) { ByteArrayInputStream(jpegWithExif) }
+
+        val normal = AndroidImageDecoder.decodeRgba(context, normalUri.toKmpUri())
+        val rotated = AndroidImageDecoder.decodeRgba(context, rotatedUri.toKmpUri())
+        val expected = orientRgbaPixels(normal.pixels, normal.width, normal.height, 6)
+
+        assertEquals(3, normal.width)
+        assertEquals(2, normal.height)
+        assertEquals(2, rotated.width)
+        assertEquals(3, rotated.height)
+        assertEquals(expected.width, rotated.width)
+        assertEquals(expected.height, rotated.height)
+        assertContentEquals(expected.pixels, rotated.pixels)
+    }
+
+    @Test
     fun invalidExifOrientationFallsBackToNormal() {
         assertEquals(1, encodedOriginFromExifOrientation(0))
         assertEquals(1, encodedOriginFromExifOrientation(9))
+    }
+
+    private fun removeExifApp1Segment(jpeg: ByteArray): ByteArray {
+        assertTrue(jpeg.size > 6)
+        assertEquals(0xFF, jpeg[2].toInt() and 0xFF)
+        assertEquals(0xE1, jpeg[3].toInt() and 0xFF)
+        val segmentLength = ((jpeg[4].toInt() and 0xFF) shl 8) or (jpeg[5].toInt() and 0xFF)
+        val segmentEnd = 2 + segmentLength
+        assertTrue(segmentLength >= 2 && segmentEnd <= jpeg.size)
+        return jpeg.copyOfRange(0, 2) + jpeg.copyOfRange(segmentEnd, jpeg.size)
     }
 
     private companion object {
