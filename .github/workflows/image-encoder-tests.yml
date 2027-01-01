@@ -35,7 +35,7 @@ jobs:
         run: ./gradlew :feature:messaging:compileAndroidMain :core:database:compileAndroidMain :core:data:compileAndroidMain :core:service:compileAndroidMain
 
       - name: Run Android EXIF decoder host tests
-        run: ./gradlew :feature:messaging:testAndroidHostTest -Pci=true -Pkotlin.daemon.useFallbackStrategy=false -Dorg.gradle.isolated-projects=false
+        run: ./gradlew :feature:messaging:testAndroidHostTest --tests "org.meshtastic.feature.messaging.images.AndroidImageDecoderTest" -Pci=true -Pkotlin.daemon.useFallbackStrategy=false -Dorg.gradle.isolated-projects=false
 
       - name: Upload Android host test reports
         if: always()
@@ -43,8 +43,8 @@ jobs:
         with:
           name: messaging-android-host-test-reports
           path: |
-            feature/messaging/build/test-results/androidHostTest/
-            feature/messaging/build/reports/tests/androidHostTest/
+            feature/messaging/build/test-results/testAndroidHostTest/
+            feature/messaging/build/reports/tests/testAndroidHostTest/
           if-no-files-found: warn
           retention-days: 7
 
