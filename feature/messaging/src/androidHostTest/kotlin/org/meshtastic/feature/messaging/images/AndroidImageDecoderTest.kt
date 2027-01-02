@@ -54,6 +54,17 @@ class AndroidImageDecoderTest {
         assertEquals(expected.width, rotated.width)
         assertEquals(expected.height, rotated.height)
         assertContentEquals(expected.pixels, rotated.pixels)
+
+        // Keep the Android result aligned with the shared WASM JPEG fixture's clockwise pixel layout.
+        val colors = rotated.pixels.asList().chunked(4).map { pixel ->
+            Triple(pixel[0].toInt() and 0xFF, pixel[1].toInt() and 0xFF, pixel[2].toInt() and 0xFF)
+        }
+        assertTrue(colors[0].let { it.first > 180 && it.second > 180 && it.third < 100 }, "Top-left pixel should be yellow")
+        assertTrue(colors[1].let { it.first > 150 && it.second < 100 && it.third < 100 }, "Top-right pixel should be red")
+        assertTrue(colors[2].let { it.first < 100 && it.second > 150 && it.third > 150 }, "Middle-left pixel should be cyan")
+        assertTrue(colors[3].let { it.first < 100 && it.second > 150 && it.third < 100 }, "Middle-right pixel should be green")
+        assertTrue(colors[4].let { it.first > 150 && it.second < 100 && it.third > 150 }, "Bottom-left pixel should be magenta")
+        assertTrue(colors[5].let { it.first < 100 && it.second < 100 && it.third > 150 }, "Bottom-right pixel should be blue")
     }
 
     @Test
