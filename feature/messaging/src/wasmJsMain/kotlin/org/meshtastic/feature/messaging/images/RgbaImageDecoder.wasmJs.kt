@@ -13,6 +13,8 @@ import org.jetbrains.skia.ColorInfo
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.SamplingMode
 import org.meshtastic.core.common.di.graphAccessor
 import org.meshtastic.core.common.util.CommonUri
 import org.meshtastic.core.ui.di.CoreUiCommonAccessors
@@ -58,17 +60,31 @@ suspend fun decodeRgbaImage(encoded: ByteArray): DecodedRgbaImage {
                 width,
                 height,
             )
-            val bitmap = Bitmap()
+            val image = Image.makeFromEncoded(encoded)
             try {
-                check(bitmap.allocPixels(info)) { "Unable to allocate decoded image pixels" }
-                codec.readPixels(bitmap)
-                currentCoroutineContext().ensureActive()
-                val pixels = checkNotNull(bitmap.readPixels()) { "Unable to read decoded image pixels" }
-                val oriented = orientRgbaPixels(pixels, width, height, codec.encodedOrigin.ordinal)
-                compositePremultipliedRgbaOnWhite(oriented.pixels)
-                return DecodedRgbaImage(oriented.width, oriented.height, oriented.pixels)
+                val bitmap = Bitmap()
+                try {
+                    check(bitmap.allocPixels(info)) { "Unable to allocate decoded image pixels" }
+                    val destination = checkNotNull(bitmap.peekPixels()) {
+                        "Unable to access decoded image pixels"
+                    }
+                    try {
+                        check(image.scalePixels(destination, SamplingMode.LINEAR, false)) {
+                            "Unable to scale decoded image pixels"
+                        }
+                    } finally {
+                        destination.close()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    val pixels = checkNotNull(bitmap.readPixels()) { "Unable to read decoded image pixels" }
+                    val oriented = orientRgbaPixels(pixels, width, height, codec.encodedOrigin.ordinal)
+                    compositePremultipliedRgbaOnWhite(oriented.pixels)
+                    return DecodedRgbaImage(oriented.width, oriented.height, oriented.pixels)
+                } finally {
+                    bitmap.close()
+                }
             } finally {
-                bitmap.close()
+                image.close()
             }
         } finally {
             codec.close()
