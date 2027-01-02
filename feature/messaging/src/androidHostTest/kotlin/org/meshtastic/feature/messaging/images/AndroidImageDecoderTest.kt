@@ -17,6 +17,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -89,6 +90,22 @@ class AndroidImageDecoderTest {
 
         assertEquals(768, decoded.width)
         assertEquals(384, decoded.height)
+    }
+
+    @Test
+    fun decodeRgbaRejectsFilesLargerThanMaximumEncodedSize() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val uri = Uri.parse("content://image-decoder-test/oversized.bin")
+        val oversized = ByteArray(20 * 1024 * 1024 + 1)
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            ByteArrayInputStream(oversized)
+        }
+
+        val error = assertFailsWith<java.io.IOException> {
+            AndroidImageDecoder.decodeRgba(context, uri.toKmpUri())
+        }
+
+        assertTrue(error.message.orEmpty().contains("maximum allowed size"))
     }
 
     @Test

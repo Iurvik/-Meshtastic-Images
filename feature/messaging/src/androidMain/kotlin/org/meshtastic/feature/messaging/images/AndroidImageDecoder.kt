@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Process
 import android.util.Log
 import com.eygraber.uri.toAndroidUri
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.withContext
@@ -18,6 +20,7 @@ import org.meshtastic.core.common.util.ioDispatcher
 
 internal object AndroidImageDecoder {
     private const val MAX_DECODED_SIDE = 768
+    private const val MAX_IMAGE_FILE_BYTES = 20L * 1024L * 1024L
     private const val TAG = "AndroidImageDecoder"
 
     suspend fun decodeRgba(
@@ -25,11 +28,10 @@ internal object AndroidImageDecoder {
         uri: CommonUri,
     ): DecodedRgbaImage = withContext(ioDispatcher) {
         val androidUri = uri.toAndroidUri()
-        val encodedOrigin = readEncodedOrigin(context, androidUri)
+        val encoded = readSelectedImage(context, androidUri)
+        val encodedOrigin = ByteArrayInputStream(encoded).use(::readEncodedOrigin)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openSelectedImage(context, androidUri, "bounds").use {
-            BitmapFactory.decodeStream(it, null, bounds)
-        }
+        BitmapFactory.decodeByteArray(encoded, 0, encoded.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw IOException("Invalid image")
         }
@@ -40,9 +42,8 @@ internal object AndroidImageDecoder {
             sampleSize *= 2
         }
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val decodedBitmap = openSelectedImage(context, androidUri, "pixels").use {
-            BitmapFactory.decodeStream(it, null, options)
-        } ?: throw IOException("Cannot decode selected image")
+        val decodedBitmap = BitmapFactory.decodeByteArray(encoded, 0, encoded.size, options)
+            ?: throw IOException("Cannot decode selected image")
         val bitmap = if (decodedBitmap.width != targetWidth || decodedBitmap.height != targetHeight) {
             Bitmap.createScaledBitmap(decodedBitmap, targetWidth, targetHeight, true)
         } else {
@@ -70,8 +71,22 @@ internal object AndroidImageDecoder {
         }
     }
 
-    private fun readEncodedOrigin(context: Context, uri: Uri): Int =
-        openSelectedImage(context, uri, "exif").use(::readEncodedOrigin)
+    private fun readSelectedImage(context: Context, uri: Uri): ByteArray =
+        openSelectedImage(context, uri, "read").use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var totalBytes = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                totalBytes += count
+                if (totalBytes > MAX_IMAGE_FILE_BYTES) {
+                    throw IOException("Selected image exceeds the maximum allowed size of $MAX_IMAGE_FILE_BYTES bytes")
+                }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
 
     internal fun readEncodedOrigin(input: InputStream): Int =
         runCatching {
